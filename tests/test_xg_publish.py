@@ -79,3 +79,103 @@ def test_upload_fails_when_the_release_does_not_hold_the_uploaded_bytes(tmp_path
     _fake_release(monkeypatch, corrupt="xg_model_st.json")
     with pytest.raises(RuntimeError, match="xg_model_st.json"):
         xg_publish.upload(tmp_path, m)
+
+
+# ---- the sportsdataverse-py model constants (fastRhockey's game story and R analytics ports) ----
+
+
+def _wp_model(features=xg_publish.WP_FEATURES) -> bytes:
+    return json.dumps(
+        {
+            "league": "nhl",
+            "features": list(features),
+            "coef": [0.5] * len(features),
+            "intercept": 0.1,
+            "trained_season": 2022,
+            "trained_date": "2026-11-13",
+            "n_plays": 1,
+        },
+        indent=2,
+    ).encode("utf-8")
+
+
+def _constants(margin_sd=0.51, features=xg_publish.WP_FEATURES) -> dict[str, bytes]:
+    files = {
+        n: json.dumps({"module": m, "constants": {"nhl": {"x": 1.0}}}).encode()
+        for n, m in xg_publish.CONSTANTS_MODULES.items()
+    }
+    files["nhl_prediction_constants.json"] = json.dumps(
+        {"module": "p", "constants": {"nhl": {"hfa": 0.03, "margin_sd": margin_sd}}}
+    ).encode()
+    files[xg_publish.WP_MODEL] = _wp_model(features)
+    return files
+
+
+def test_constants_manifest_describes_every_file_unchanged(tmp_path):
+    files = _constants()
+    m = xg_publish.build_constants(tmp_path, files=files, source="sdv/py@0123456789abcdef")
+    assert sorted(m["files"]) == sorted(xg_publish.CONSTANTS_FILES)
+    for name, raw in files.items():
+        assert (tmp_path / name).read_bytes() == raw
+        assert m["files"][name] == hashlib.sha256(raw).hexdigest()
+    assert m["version"] == "0123456789ab"
+    assert json.loads((tmp_path / "nhl_model_constants_meta.json").read_text(encoding="utf-8")) == m
+
+
+def test_constants_fastrhockey_cannot_use_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="release fastRhockey first"):
+        xg_publish.build_constants(tmp_path, files=_constants(features=("score_diff", "period")), source="s@0")
+    with pytest.raises(ValueError, match="margin_sd must be positive"):
+        xg_publish.build_constants(tmp_path, files=_constants(margin_sd=0.0), source="s@0")
+    short = _constants()
+    del short["nhl_microstat_constants.json"]
+    with pytest.raises(ValueError, match="must be exactly"):
+        xg_publish.build_constants(tmp_path, files=short, source="s@0")
+
+
+def test_xg_manifest_never_names_the_constants(tmp_path):
+    # fastRhockey's xG reader requires xg_model_meta.json to name exactly the four xG files
+    xg_publish.build_constants(tmp_path, files=_constants(), source="s@0")
+    m = xg_publish.build(MODELS, tmp_path, source="test@0")
+    assert sorted(m["files"]) == sorted(xg_publish.XG_FILES)
+
+
+def test_constants_upload_sends_the_manifest_last(tmp_path, monkeypatch):
+    m = xg_publish.build_constants(tmp_path, files=_constants(), source="s@0")
+    calls = _fake_release(monkeypatch)
+    xg_publish.upload_constants(tmp_path, m)
+    uploaded = [Path(c[3]).name for c in calls if c[:2] == ["release", "upload"]]
+    assert uploaded.index("nhl_model_constants_meta.json") == len(m["files"])  # then the timestamp sidecars
+    assert all(c[2] == "nhl_xg_models" for c in calls if c[:2] == ["release", "upload"])
+
+
+def test_constants_json_rejects_nan():
+    import dataclasses
+
+    @dataclasses.dataclass
+    class C:
+        a: float
+
+    assert json.loads(xg_publish.constants_json("m", {"nhl": C(1.5)})) == {
+        "module": "m",
+        "constants": {"nhl": {"a": 1.5}},
+    }
+    with pytest.raises(ValueError):
+        xg_publish.constants_json("m", {"nhl": C(float("nan"))})
+
+
+def test_the_published_constants_are_the_installed_sportsdataverse_ones(tmp_path):
+    import importlib
+
+    src = xg_publish._sdv_py_constants()
+    assert src["source"].startswith("sportsdataverse/sportsdataverse-py@")
+    m = xg_publish.build_constants(tmp_path, **src)
+    for name, module in xg_publish.CONSTANTS_MODULES.items():
+        got = json.loads((tmp_path / name).read_bytes())
+        lc = importlib.import_module(module).LEAGUE_CONSTANTS
+        assert got["module"] == module
+        assert sorted(got["constants"]) == sorted(lc)
+        assert got["constants"]["nhl"] == json.loads(json.dumps(__import__("dataclasses").asdict(lc["nhl"])))
+    wp = json.loads((tmp_path / "nhl_in_game_wp.json").read_bytes())
+    assert wp["features"] == list(xg_publish.WP_FEATURES)
+    assert m["files"]["nhl_in_game_wp.json"] == hashlib.sha256(src["files"]["nhl_in_game_wp.json"]).hexdigest()
