@@ -165,6 +165,12 @@ def main(argv: list[str] | None = None) -> int:
             season["game_rosters"] = attach_player_bio(season["game_rosters"], source=args.player_bio)
             cov = coverage(season["game_rosters"])
             print(f"season {year}: handedness on {cov['matched']:,}/{cov['rows']:,} roster rows ({cov['pct']}%)")
+        # In-game WP columns (sdv-py nhl_in_game_win_prob), appended after every existing column;
+        # nhl_pbp_lite is derived from this frame in write_datasets, so it carries them too.
+        if "pbp" in season:
+            from nhl_data_build.in_game_wp import add_in_game_wp
+
+            season["pbp"] = add_in_game_wp(season["pbp"])
         written = write_datasets(season, args.out_dir, year)
         print(f"season {year}: {sum(written.values())} rows across {len(written)} datasets -> {args.out_dir}")
         # --families narrows `season` to a subset of dataset keys; the
