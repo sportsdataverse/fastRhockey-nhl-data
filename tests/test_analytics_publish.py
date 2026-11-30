@@ -34,13 +34,8 @@ def test_select_tags_never_selects_a_blocked_analytic():
     every = ap.select_tags("all")
     assert every == {a.tag for a in ap.ANALYTICS if not a.blocked}
     assert "nhl_skater_rapm" not in ap.select_tags("impact,nhl_skater_rapm")
-    assert ap.select_tags("pregame") == {
-        "nhl_team_ratings",
-        "nhl_game_predictions",
-        "nhl_score_distribution",
-        "nhl_total_goals_distribution",
-        "nhl_player_props",
-    }
+    # predictions and props are held for sdv-py fixes (NaN probabilities, the 20232024 season)
+    assert ap.select_tags("pregame") == {"nhl_team_ratings", "nhl_score_distribution", "nhl_total_goals_distribution"}
     with pytest.raises(SystemExit):
         ap.select_tags("nhl_nope")
 
@@ -117,7 +112,8 @@ def fake_sdv(monkeypatch):
 
 
 def test_each_game_date_is_priced_from_its_own_as_of_snapshot(fake_sdv):
-    out = ap.build_pregame(2024, _Inputs(), ap.select_tags("pregame"), log=lambda *_: None)
+    every = {a.tag for a in ap.ANALYTICS if a.family == "pregame"}  # the wiring, held or not
+    out = ap.build_pregame(2024, _Inputs(), every, log=lambda *_: None)
     # one snapshot per regular-season/playoff date, each as of that date (strictly before it)
     assert fake_sdv["ratings"] == [D1, D2]
     # D1 has no prior game: no snapshot, so game 1 is not priced; game 4 is preseason

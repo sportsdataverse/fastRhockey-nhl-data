@@ -103,10 +103,22 @@ ANALYTICS: tuple[Analytic, ...] = (
         blocked=_EDGE_BLOCK,
     ),
     Analytic("nhl_team_ratings", "pregame", "nhl_team_ratings", "team x game date (as-of)"),
-    Analytic("nhl_game_predictions", "pregame", "nhl_predict_games", "game (pregame)"),
+    Analytic(
+        "nhl_game_predictions",
+        "pregame",
+        "nhl_predict_games",
+        "game (pregame)",
+        blocked="held: nhl_predict_games returns home_win_prob NaN (not null) for a team with no prior game; waits for the sdv-py fix",
+    ),
     Analytic("nhl_score_distribution", "pregame", "nhl_score_distribution", "game x final score (top 10)"),
     Analytic("nhl_total_goals_distribution", "pregame", "nhl_total_goals_distribution", "game x total goals"),
-    Analytic("nhl_player_props", "pregame", "nhl_player_props", "player x game x stat (pregame)"),
+    Analytic(
+        "nhl_player_props",
+        "pregame",
+        "nhl_player_props",
+        "player x game x stat (pregame)",
+        blocked="held: nhl_player_props carries season as 20232024, not the end year; waits for the sdv-py fix",
+    ),
 )
 BY_TAG = {a.tag: a for a in ANALYTICS}
 FAMILIES = ("impact", "pregame")
