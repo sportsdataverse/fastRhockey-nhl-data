@@ -228,3 +228,10 @@ def test_dry_run_uploads_nothing(tmp_path, gh):
     assert sent[-1] == f"{tag}_manifest.json"
     assert not any(c[0] in ("upload", "sidecars") for c in gh["calls"])
     assert gh["remote"] == {}
+
+
+def test_an_empty_rebuild_removes_the_stale_season(tmp_path):
+    tag = "nhl_goalie_gsax"
+    _built(tmp_path, tag, 2024)
+    ap.write_tag_season(pl.DataFrame(), tmp_path, tag, 2024, stamped_at=dt.datetime(2026, 11, 30))
+    assert not any(ap.asset_path(tmp_path, tag, 2024, f).exists() for f in ap.FORMATS)

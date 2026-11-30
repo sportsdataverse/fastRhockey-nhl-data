@@ -291,8 +291,14 @@ def asset_path(out: Path, tag: str, season: int, fmt: str) -> Path:
 
 
 def write_tag_season(df: pl.DataFrame, out: Path, tag: str, season: int, *, stamped_at: datetime) -> list[Path]:
-    """Write ``{tag}_{season}.{rds,csv,parquet}``; an empty frame writes nothing."""
+    """Write ``{tag}_{season}.{rds,csv,parquet}``; an empty frame writes nothing.
+
+    An empty frame also removes the season's files from an earlier build, so a stale file can
+    never be uploaded as this build's result.
+    """
     if df.height == 0:
+        for fmt in FORMATS:
+            asset_path(out, tag, season, fmt).unlink(missing_ok=True)
         return []
     paths = []
     for fmt in FORMATS:
