@@ -1,0 +1,107 @@
+# NHL analytics releases -- sportsdataverse-py's analytics, one sportsdataverse-data tag per analytic
+# (python/nhl_data_build/analytics_publish.py).
+#
+# DISPATCH-ONLY until the owner approves the first publish. The daily in-season schedule below
+# stays commented out until then; enabling it is a one-line change in its own commit.
+#
+# A dispatch builds the requested seasons and families. It uploads only when `upload` is ticked,
+# and then only the changed seasons: an unchanged parquet skips its season, the manifest goes last,
+# and the sidecars are stamped only when something uploaded. Held and blocked analytics (the
+# RAPM-derived, microstat and EDGE tables, and the shift-dependent 2025-2027 seasons) are refused in
+# code, whatever the inputs say.
+#
+# Credential scoping: SDV_GH_TOKEN, the cross-repo publish PAT, is set only on the upload step.
+
+name: NHL Analytics Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      seasons:
+        description: 'End-year seasons: 2027, 2010-2024 or 2024,2027'
+        required: true
+        default: '2027'
+      only:
+        description: 'all, impact, pregame, or a comma list of tags'
+        required: false
+        default: 'all'
+      upload:
+        description: 'Upload the changed assets (unticked = build + list what would upload)'
+        required: false
+        type: boolean
+        default: false
+  # In-season daily refresh of the current season. Enable only after the owner approves the first
+  # publish: 11:00 UTC is after daily_nhl_python's compile has republished the season's pbp.
+  # schedule:
+  #   - cron: '0 11 * 10-12,1-6 *'
+
+concurrency:
+  group: nhl-analytics
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  analytics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout (code only)
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            python
+            pyproject.toml
+            uv.lock
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: astral-sh/setup-uv@v8.1.0
+
+      - name: Install
+        run: uv sync --frozen
+
+      - name: Build
+        env:
+          SEASONS: ${{ inputs.seasons || '2027' }}
+          ONLY: ${{ inputs.only || 'all' }}
+          PYTHONUNBUFFERED: '1'
+        run: |
+          cd python
+          uv run --no-sync python -m nhl_data_build.analytics_publish --seasons "${SEASONS}" --only "${ONLY}" \
+            --out "$GITHUB_WORKSPACE/dist/analytics"
+
+      - name: List what would upload
+        if: ${{ !inputs.upload }}
+        env:
+          SEASONS: ${{ inputs.seasons || '2027' }}
+          ONLY: ${{ inputs.only || 'all' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd python
+          uv run --no-sync python -m nhl_data_build.analytics_publish --seasons "${SEASONS}" --only "${ONLY}" \
+            --out "$GITHUB_WORKSPACE/dist/analytics" --no-build --upload --dry-run
+
+      - name: Upload (changed assets, manifest last)
+        if: ${{ inputs.upload }}
+        env:
+          SEASONS: ${{ inputs.seasons }}
+          ONLY: ${{ inputs.only }}
+          GH_TOKEN: ${{ secrets.SDV_GH_TOKEN }}
+        run: |
+          cd python
+          uv run --no-sync python -m nhl_data_build.analytics_publish --seasons "${SEASONS}" --only "${ONLY}" \
+            --out "$GITHUB_WORKSPACE/dist/analytics" --no-build --upload
+
+      - name: Keep the build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nhl-analytics-${{ github.run_id }}
+          path: dist/analytics
+          retention-days: 14
