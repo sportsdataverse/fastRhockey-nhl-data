@@ -1,0 +1,230 @@
+"""The analytics releases: holds, as-of wiring, and an uploader that skips unchanged assets.
+
+Offline: sdv-py's analytics functions and the gh chokepoint are monkeypatched. What is under test is
+this module's own contract -- which seasons may publish, that each game date is priced from the
+snapshot as of that date and never a later one, and that the manifest lands after the files it names.
+"""
+
+import datetime as dt
+import importlib
+import json
+
+import polars as pl
+import pytest
+from nhl_data_build import analytics_publish as ap
+from nhl_data_build import publish
+
+D1, D2, D3 = dt.date(2023, 10, 10), dt.date(2023, 10, 11), dt.date(2023, 10, 12)
+
+
+# ----------------------------------------------------------------------------- holds and selection
+
+
+def test_holds_follow_the_upstream_bugs():
+    st, gsax, rapm = ap.BY_TAG["nhl_special_teams_value"], ap.BY_TAG["nhl_goalie_gsax"], ap.BY_TAG["nhl_skater_rapm"]
+    assert ap.hold_reason(st, 2024) is None
+    for season in (2025, 2026, 2027):
+        assert "mojibake" in ap.hold_reason(st, season)
+        assert ap.hold_reason(gsax, season) is None  # pbp on-ice columns are clean for MTL games
+    assert "RAPM" in ap.hold_reason(rapm, 2015)
+    assert ap.hold_reason(ap.BY_TAG["nhl_faceoff_value"], 2024).startswith("blocked")
+
+
+def test_select_tags_never_selects_a_blocked_analytic():
+    every = ap.select_tags("all")
+    assert every == {a.tag for a in ap.ANALYTICS if not a.blocked}
+    assert "nhl_skater_rapm" not in ap.select_tags("impact,nhl_skater_rapm")
+    assert ap.select_tags("pregame") == {
+        "nhl_team_ratings",
+        "nhl_game_predictions",
+        "nhl_score_distribution",
+        "nhl_total_goals_distribution",
+        "nhl_player_props",
+    }
+    with pytest.raises(SystemExit):
+        ap.select_tags("nhl_nope")
+
+
+def test_parse_seasons():
+    assert ap.parse_seasons("2024") == [2024]
+    assert ap.parse_seasons("2010-2012,2024") == [2010, 2011, 2012, 2024]
+
+
+# ----------------------------------------------------------------------------- as-of wiring
+
+
+class _Inputs:
+    """SeasonInputs stand-in: a three-date schedule and a skater box."""
+
+    def __init__(self):
+        self.frames = {
+            "schedule": pl.DataFrame(
+                {
+                    "game_id": [1, 2, 3, 4],
+                    "game_date": [str(D1), str(D2), str(D2), str(D3)],
+                    "game_type": ["R", "R", "R", "PR"],  # preseason is not priced
+                    "home_team_abbr": ["AAA", "BBB", "CCC", "AAA"],
+                    "away_team_abbr": ["BBB", "CCC", "AAA", "BBB"],
+                }
+            ),
+            "skater_box": pl.DataFrame({"game_id": [1, 2]}),
+            "pbp": pl.DataFrame({"x": [1]}),
+        }
+
+    def get(self, name, season):
+        return self.frames[name]
+
+    def many(self, name):
+        return lambda seasons, return_as_pandas=False: self.frames[name]
+
+
+@pytest.fixture
+def fake_sdv(monkeypatch):
+    """Record every call into sdv-py; a snapshot's ``adj_xgf`` encodes the date it was taken as of."""
+    # the modules, not the same-named functions sportsdataverse.nhl re-exports over them
+    market = importlib.import_module("sportsdataverse.nhl.nhl_market")
+    props = importlib.import_module("sportsdataverse.nhl.nhl_player_props")
+    tr = importlib.import_module("sportsdataverse.nhl.nhl_team_ratings")
+
+    calls = {"ratings": [], "predict": [], "props": []}
+
+    def ratings(seasons, as_of_date=None, **_):
+        calls["ratings"].append(as_of_date)
+        if as_of_date <= D1:  # nothing before the first game date
+            return pl.DataFrame(schema={"season": pl.Int64, "team": pl.String, "adj_xgf": pl.Float64})
+        teams = ["AAA", "BBB", "CCC"]
+        return pl.DataFrame({"season": [2024] * 3, "team": teams, "adj_xgf": [float(as_of_date.day)] * 3})
+
+    def predict(games, snap, **_):
+        calls["predict"].append((sorted(games["game_id"].to_list()), snap["adj_xgf"][0]))
+        return games.select("game_id", "home_team", "away_team").with_columns(
+            exp_total=pl.lit(snap["adj_xgf"][0]), home_win_prob=pl.lit(0.5)
+        )
+
+    def player_props(seasons, *, as_of_date, load_skater_boxscores, team_ratings, **_):
+        snap = team_ratings(seasons, as_of_date=as_of_date)
+        calls["props"].append((as_of_date, snap["adj_xgf"][0]))
+        return pl.DataFrame(
+            {"season": [2024] * 4, "game_id": [1, 2, 3, 4], "player_id": [9] * 4, "stat": ["shots"] * 4}
+        )
+
+    monkeypatch.setattr(tr, "nhl_team_ratings", ratings)
+    monkeypatch.setattr(market, "nhl_predict_games", predict)
+    monkeypatch.setattr(market, "nhl_score_distribution", lambda p, **_: p.select("game_id"))
+    monkeypatch.setattr(market, "nhl_total_goals_distribution", lambda p, **_: p.select("game_id"))
+    monkeypatch.setattr(props, "nhl_player_props", player_props)
+    return calls
+
+
+def test_each_game_date_is_priced_from_its_own_as_of_snapshot(fake_sdv):
+    out = ap.build_pregame(2024, _Inputs(), ap.select_tags("pregame"), log=lambda *_: None)
+    # one snapshot per regular-season/playoff date, each as of that date (strictly before it)
+    assert fake_sdv["ratings"] == [D1, D2]
+    # D1 has no prior game: no snapshot, so game 1 is not priced; game 4 is preseason
+    assert fake_sdv["predict"] == [([2, 3], float(D2.day))]
+    # props see the box through D2 but the D2 snapshot, never a D3 one
+    assert fake_sdv["props"] == [(D2 + dt.timedelta(days=1), float(D2.day))]
+    assert out["nhl_player_props"]["game_id"].to_list() == [2, 3]
+    pred = out["nhl_game_predictions"]
+    assert pred["as_of_date"].to_list() == [D2, D2] and pred["season"].to_list() == [2024, 2024]
+    assert out["nhl_team_ratings"]["as_of_date"].unique().to_list() == [D2]
+    assert out["nhl_score_distribution"]["season"].unique().to_list() == [2024]
+
+
+def test_memoized_loaders_are_restored():
+    from sportsdataverse.nhl import nhl_loaders
+
+    before = nhl_loaders.load_nhl_pbp_full
+    with ap.memoized_team_rating_loaders(_Inputs()):
+        assert nhl_loaders.load_nhl_pbp_full is not before
+    assert nhl_loaders.load_nhl_pbp_full is before
+
+
+# ----------------------------------------------------------------------------- upload
+
+
+def _built(tmp_path, tag, season, value=1.0):
+    df = pl.DataFrame({"season": [season], "player_id": [7], "v": [value]})
+    return ap.write_tag_season(df, tmp_path, tag, season, stamped_at=dt.datetime(2026, 11, 30, tzinfo=dt.timezone.utc))
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    """A fake release: ``remote`` holds asset digests; every gh call is recorded in order."""
+    state = {"remote": {}, "calls": [], "manifest": ""}
+
+    def fake_gh(args):
+        state["calls"].append(args[:2] + [a for a in args[2:] if not a.startswith("-")][-1:])
+        if args[:2] == ["release", "download"]:
+            return state["manifest"]
+        return ""
+
+    def upload(path, tag, *, repo):
+        state["calls"].append(["upload", path.name])
+        state["remote"][path.name] = publish._sha256(path)
+
+    monkeypatch.setattr(publish, "_gh", fake_gh)
+    monkeypatch.setattr(publish, "publish_file", upload)
+    monkeypatch.setattr(publish, "_release_digests", lambda tag, repo: dict(state["remote"]))
+    monkeypatch.setattr(ap, "upload_release_sidecars", lambda tag, **kw: state["calls"].append(["sidecars", tag]))
+    monkeypatch.setattr(ap, "_sdv_py_source", lambda: "sportsdataverse/sportsdataverse-py@abcdef1234567890")
+    monkeypatch.setattr(ap, "_producer_source", lambda: "sportsdataverse/fastRhockey-nhl-data@0")
+    return state
+
+
+def test_upload_sends_the_manifest_last_then_stamps(tmp_path, gh):
+    tag = "nhl_goalie_gsax"
+    _built(tmp_path, tag, 2023)
+    _built(tmp_path, tag, 2024)
+    sent = ap.upload_tag(tmp_path, tag, [2023, 2024])
+    assert sent == [
+        f"{tag}_2023.rds",
+        f"{tag}_2023.csv",
+        f"{tag}_2023.parquet",
+        f"{tag}_2024.rds",
+        f"{tag}_2024.csv",
+        f"{tag}_2024.parquet",
+        f"{tag}_manifest.json",
+    ]
+    assert gh["calls"][-1] == ["sidecars", tag]
+    m = json.loads((tmp_path / tag / f"{tag}_manifest.json").read_text(encoding="utf-8"))
+    assert m["version"] == "abcdef123456" and sorted(m["seasons"]) == ["2023", "2024"]
+    for season, entry in m["seasons"].items():
+        assert entry["rows"] == 1
+        for name, digest in entry["files"].items():
+            assert gh["remote"][name] == f"sha256:{digest}"
+
+
+def test_an_unchanged_season_is_skipped_and_nothing_is_stamped(tmp_path, gh):
+    tag = "nhl_goalie_gsax"
+    _built(tmp_path, tag, 2024)
+    ap.upload_tag(tmp_path, tag, [2024])
+    gh["manifest"] = (tmp_path / tag / f"{tag}_manifest.json").read_text(encoding="utf-8")
+    gh["calls"].clear()
+    _built(tmp_path, tag, 2024)  # a rebuild: the rds write time differs, the parquet does not
+    assert ap.upload_tag(tmp_path, tag, [2024]) == []
+    assert gh["calls"] == []
+    # a changed season re-sends its files and a manifest that still carries the untouched season
+    _built(tmp_path, tag, 2023)
+    _built(tmp_path, tag, 2024, value=2.0)
+    sent = ap.upload_tag(tmp_path, tag, [2023, 2024])
+    assert f"{tag}_2024.parquet" in sent and sent[-1] == f"{tag}_manifest.json"
+
+
+def test_held_seasons_never_upload(tmp_path, gh):
+    tag = "nhl_special_teams_value"
+    _built(tmp_path, tag, 2024)
+    _built(tmp_path, tag, 2026)  # e.g. built by hand before the shifts repair
+    sent = ap.upload_tag(tmp_path, tag, [2024, 2026])
+    assert not any("2026" in n for n in sent)
+    m = json.loads((tmp_path / tag / f"{tag}_manifest.json").read_text(encoding="utf-8"))
+    assert sorted(m["seasons"]) == ["2024"]
+
+
+def test_dry_run_uploads_nothing(tmp_path, gh):
+    tag = "nhl_team_ratings"
+    _built(tmp_path, tag, 2024)
+    sent = ap.upload_tag(tmp_path, tag, [2024], dry_run=True)
+    assert sent[-1] == f"{tag}_manifest.json"
+    assert not any(c[0] in ("upload", "sidecars") for c in gh["calls"])
+    assert gh["remote"] == {}
