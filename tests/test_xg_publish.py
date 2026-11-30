@@ -71,7 +71,16 @@ def test_upload_sends_the_manifest_after_every_file_it_names(tmp_path, monkeypat
     uploaded = [Path(c[3]).name for c in calls if c[:2] == ["release", "upload"]]
     assert uploaded.index("xg_model_meta.json") > max(uploaded.index(n) for n in m["files"])
     assert all(c[2] == "nhl_xg_models" for c in calls if c[:2] == ["release", "upload"])
-    assert "--clobber" in calls[0]
+    assert all("--clobber" in c for c in calls if c[:2] == ["release", "upload"])
+
+
+def test_upload_skips_assets_the_release_already_holds(tmp_path, monkeypatch):
+    m = xg_publish.build(MODELS, tmp_path, source="test@0")
+    calls = _fake_release(monkeypatch)
+    xg_publish.upload(tmp_path, m)
+    calls.clear()
+    xg_publish.upload(tmp_path, m)  # same bytes: nothing deleted and re-uploaded
+    assert [c for c in calls if c[:2] == ["release", "upload"]] == []  # not even the timestamp sidecars
 
 
 def test_upload_fails_when_the_release_does_not_hold_the_uploaded_bytes(tmp_path, monkeypatch):

@@ -139,11 +139,19 @@ def constants_json(module: str, league_constants: dict) -> bytes:
 
 
 def _upload_set(out: Path, files: dict, manifest_name: str, *, repo: str) -> None:
-    """Upload *files*, then *manifest_name* last, stamp the timestamp sidecars, then check the digests."""
-    for name in sorted(files):
+    """Upload *files*, then *manifest_name* last, stamp the timestamp sidecars, then check the digests.
+
+    An asset already on the release with the same sha256 is not uploaded again: ``--clobber`` deletes
+    before it uploads, so a needless re-upload is a window in which a reader gets a 404.
+    """
+    before = publish._release_digests(TAG, repo) or {}
+    todo = [n for n in sorted(files) if before.get(n) != f"sha256:{files[n]}"]
+    if todo or before.get(manifest_name) != publish._sha256(out / manifest_name):
+        todo.append(manifest_name)  # last
+    for name in todo:
         publish.publish_file(out / name, TAG, repo=repo)
-    publish.publish_file(out / manifest_name, TAG, repo=repo)
-    publish.upload_release_sidecars(TAG, runner=publish._gh, repo=repo)
+    if todo:  # a stamp on a no-op publish would claim the models moved when they did not
+        publish.upload_release_sidecars(TAG, runner=publish._gh, repo=repo)
     live = publish._release_digests(TAG, repo) or {}
     want = {**{n: f"sha256:{h}" for n, h in files.items()}, manifest_name: publish._sha256(out / manifest_name)}
     bad = {n: live.get(n) for n, h in want.items() if live.get(n) != h}
