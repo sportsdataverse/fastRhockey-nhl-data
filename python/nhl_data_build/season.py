@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -126,6 +127,11 @@ def write_datasets(
     return written
 
 
+def in_game_wp_enabled() -> bool:
+    """``NHL_PBP_IN_GAME_WP=1`` appends the in-game WP columns to the pbp compile (default: off)."""
+    return os.environ.get("NHL_PBP_IN_GAME_WP", "0") == "1"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m nhl_data_build.season",
@@ -167,7 +173,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"season {year}: handedness on {cov['matched']:,}/{cov['rows']:,} roster rows ({cov['pct']}%)")
         # In-game WP columns (sdv-py nhl_in_game_win_prob), appended after every existing column;
         # nhl_pbp_lite is derived from this frame in write_datasets, so it carries them too.
-        if "pbp" in season:
+        # OFF until the combined nhl_pbp_full rebuild (ClaudeCowork notes/2026-11-30-nhl-pbp-full-rebuild.md)
+        # turns it on: a daily run must not republish one season with WP ahead of the refit model and
+        # the other seventeen. Flip the default to on in the commit that follows the rebuild.
+        if "pbp" in season and in_game_wp_enabled():
             from nhl_data_build.in_game_wp import add_in_game_wp
 
             season["pbp"] = add_in_game_wp(season["pbp"])
