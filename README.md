@@ -1213,3 +1213,9 @@ Every numbered pipeline stage in `python/` (auto-listed; run subsets with the `s
 - `python/nhl_data_19_publish.py`
 - `python/nhl_model_01_xg_5v5.py`
 - `python/nhl_model_02_xg_st.py`
+
+## License
+
+The data in this repository and its releases is licensed under the [Creative Commons Attribution 4.0 International license (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/); see [LICENSE](LICENSE). You may share and adapt it for any purpose, including commercially, as long as you give credit. Suggested credit: "Data: SportsDataverse (sportsdataverse.org), CC BY 4.0."
+
+The license covers SportsDataverse's rights in the data: how it was collected, cleaned, joined and modeled. It doesn't grant rights a source holds itself, such as league or team names and logos or a provider's own terms, and it doesn't cover betting lines or odds that appear in the data.

@@ -10,7 +10,7 @@ Description: A utility to scrape and load play-by-play data
     and statistics from the Professional Women's Hockey League <https://www.thepwhl.com/>, formerly
     known as the Premier Hockey Federation (PHF) or National Women's Hockey League (NWHL). Additionally, allows access to the National Hockey League's
     stats API <https://www.nhl.com/>.
-License: MIT + file LICENSE
+License: CC BY 4.0
 URL: https://fastRhockey.sportsdataverse.org/,
     https://github.com/sportsdataverse/fastRhockey
 BugReports: https://github.com/sportsdataverse/fastRhockey/issues
