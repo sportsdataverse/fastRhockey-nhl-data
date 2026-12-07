@@ -1,5 +1,5 @@
-season 2027: handedness on 18,998/19,000 roster rows (99.99%)
-season 2027: 836420 rows across 18 datasets -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl
+season 2027: handedness on 19,237/19,240 roster rows (99.98%)
+season 2027: 846971 rows across 18 datasets -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl
 season 2027: schedule (1344 games) -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl/schedules
 Traceback (most recent call last):
   File "<frozen runpy>", line 203, in _run_module_as_main
@@ -9,6 +9,6 @@ Traceback (most recent call last):
                      ~~~~^^
   File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_build/pregame.py", line 322, in main
     raise RuntimeError(f"[pregame] {a.season}: no capture file for played game dates {gaps}")
-RuntimeError: [pregame] 2027: no capture file for played game dates ['2026-12-03', '2026-12-04', '2026-12-05']
-2027: 3 assets uploaded
+RuntimeError: [pregame] 2027: no capture file for played game dates ['2026-12-04', '2026-12-05', '2026-12-06']
+2027: 54 assets uploaded
 pushed: NHL Data Updated (Start: 2027 End: 2027) (attempt 1)
