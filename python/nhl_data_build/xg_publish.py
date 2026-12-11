@@ -68,8 +68,9 @@ CONSTANTS_MODULES = {
 CONSTANTS_FILES = (WP_MODEL, *CONSTANTS_MODULES)
 # the features fastRhockey's game story builds, in the model's order: a model on other features
 # needs a fastRhockey release before it is published. These are the 2026-12-11 refit's
-# (sportsdataverse-py #1622, fastRhockey #124); an older fastRhockey refuses a file on other
-# features and scores with the fit bundled in it.
+# (sportsdataverse-py #1622), which fastRhockey main reads since #124. A GitHub install from #116
+# up to #124 refuses a file on other features (one message a session) and scores with the fit
+# bundled in it; CRAN fastRhockey 1.0.0 / 1.1.0 never reads this file.
 WP_FEATURES = (
     "score_diff",
     "score_diff_per_sqrt_time",
@@ -119,6 +120,10 @@ def build_constants(out: Path, *, files: dict[str, bytes], source: str) -> dict:
             f"{WP_MODEL}: features {w.get('features')} are not {list(WP_FEATURES)} -- "
             "fastRhockey's game story cannot score with it; release fastRhockey first"
         )
+    floor = w.get("time_floor_sec")
+    # fastRhockey's loader refuses a model without a positive time floor and falls back to its bundled fit
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or not floor > 0:
+        raise ValueError(f"{WP_MODEL}: time_floor_sec must be a positive number, got {floor!r}")
     nhl = json.loads(files["nhl_prediction_constants.json"])["constants"]["nhl"]
     if not nhl["margin_sd"] > 0:
         raise ValueError(f"nhl margin_sd must be positive, got {nhl['margin_sd']}")
@@ -142,7 +147,7 @@ def constants_json(module: str, league_constants: dict) -> bytes:
     return (json.dumps(body, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
 
 
-def _upload_set(out: Path, files: dict, manifest_name: str, *, repo: str) -> None:
+def _upload_set(out: Path, files: dict, manifest_name: str, *, repo: str) -> int:
     """Upload *files*, then *manifest_name* last, stamp the timestamp sidecars, then check the digests.
 
     An asset already on the release with the same sha256 is not uploaded again: ``--clobber`` deletes
@@ -161,16 +166,17 @@ def _upload_set(out: Path, files: dict, manifest_name: str, *, repo: str) -> Non
     bad = {n: live.get(n) for n, h in want.items() if live.get(n) != h}
     if bad:
         raise RuntimeError(f"release digests do not match what was uploaded: {bad}")
+    return len(todo)
 
 
-def upload(out: Path, manifest: dict, *, repo: str = publish._REPO) -> None:
+def upload(out: Path, manifest: dict, *, repo: str = publish._REPO) -> int:
     """Upload the xG assets (manifest last), stamp the timestamp sidecars, then check the digests."""
-    _upload_set(out, manifest["files"], MANIFEST, repo=repo)
+    return _upload_set(out, manifest["files"], MANIFEST, repo=repo)
 
 
-def upload_constants(out: Path, manifest: dict, *, repo: str = publish._REPO) -> None:
+def upload_constants(out: Path, manifest: dict, *, repo: str = publish._REPO) -> int:
     """Upload the model constants, then their manifest, and check the digests."""
-    _upload_set(out, manifest["files"], CONSTANTS_MANIFEST, repo=repo)
+    return _upload_set(out, manifest["files"], CONSTANTS_MANIFEST, repo=repo)
 
 
 def _sdv_py_constants() -> dict:
@@ -220,8 +226,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(manifest, indent=2, sort_keys=True))
     if args.upload:
         for manifest, send in sets:
-            send(out, manifest)
-            print(f"uploaded {len(manifest['files']) + 1} assets to {TAG}; digests verified")
+            sent = send(out, manifest)
+            print(
+                f"uploaded {sent} of {len(manifest['files']) + 1} assets to {TAG} (the rest unchanged); digests verified"
+            )
     return 0
 
 

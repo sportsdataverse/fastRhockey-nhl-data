@@ -12,7 +12,8 @@ Two columns are appended after every existing column; rows and existing columns 
   score, time remaining, strength, pulled goalies; a tied shootout attempt scores as tied overtime);
 * ``away_win_prob`` -- ``1 - home_win_prob``.
 
-A row whose state is incomplete (a null period, score, clock or skater count) gets null, not NaN; a
+A row whose state is incomplete (a null period, score or skater count, or a null clock before overtime)
+gets null, not NaN; a
 null ``period_type`` scores the row as an ordinary, non-shootout play.
 ``nhl_pbp_lite`` is the full pbp minus CHANGE rows, so it inherits the same values.
 """

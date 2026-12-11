@@ -89,8 +89,8 @@ def test_a_shootout_attempt_scores_as_tied_overtime():
         "event_team_abbr": ["TOR"],
         "game_id": [1],
     }
-    ot = pl.DataFrame({**tied_ot, "period": [4], "period_type": ["OT"], "home_skaters": [3], "away_skaters": [3]})
-    # the pbp marks a shootout attempt 1-v-0 with the shooter's goalie out
+    ot = pl.DataFrame({**tied_ot, "period": [4], "period_type": ["OVERTIME"], "home_skaters": [3], "away_skaters": [3]})
+    # the pbp marks a shootout attempt 1-v-0 with the shooter's own goalie out (here the home shooter)
     so = pl.DataFrame(
         {
             **tied_ot,
@@ -98,7 +98,7 @@ def test_a_shootout_attempt_scores_as_tied_overtime():
             "period_type": ["SHOOTOUT"],
             "home_skaters": [1],
             "away_skaters": [0],
-            "away_goalie_in": [0],
+            "home_goalie_in": [0],
         }
     )
     assert add_in_game_wp(so)["home_win_prob"][0] == pytest.approx(add_in_game_wp(ot)["home_win_prob"][0], abs=1e-12)
