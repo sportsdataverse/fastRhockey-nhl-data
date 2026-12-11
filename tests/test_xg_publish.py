@@ -93,13 +93,14 @@ def test_upload_fails_when_the_release_does_not_hold_the_uploaded_bytes(tmp_path
 # ---- the sportsdataverse-py model constants (fastRhockey's game story and R analytics ports) ----
 
 
-def _wp_model(features=xg_publish.WP_FEATURES) -> bytes:
+def _wp_model(features=xg_publish.WP_FEATURES, time_floor_sec=120) -> bytes:
     return json.dumps(
         {
             "league": "nhl",
             "features": list(features),
             "coef": [0.5] * len(features),
             "intercept": 0.1,
+            "time_floor_sec": time_floor_sec,
             "trained_season": 2022,
             "trained_date": "2026-11-13",
             "n_plays": 1,
@@ -136,6 +137,11 @@ def test_constants_fastrhockey_cannot_use_are_refused(tmp_path):
         xg_publish.build_constants(tmp_path, files=_constants(features=("score_diff", "period")), source="s@0")
     with pytest.raises(ValueError, match="margin_sd must be positive"):
         xg_publish.build_constants(tmp_path, files=_constants(margin_sd=0.0), source="s@0")
+    for bad_floor in (None, 0, -5, True, "120"):
+        files = _constants()
+        files["nhl_in_game_wp.json"] = _wp_model(time_floor_sec=bad_floor)
+        with pytest.raises(ValueError, match="time_floor_sec must be a positive number"):
+            xg_publish.build_constants(tmp_path, files=files, source="s@0")
     short = _constants()
     del short["nhl_microstat_constants.json"]
     with pytest.raises(ValueError, match="must be exactly"):
