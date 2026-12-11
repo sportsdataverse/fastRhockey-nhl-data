@@ -15,6 +15,8 @@ def _pbp() -> pl.DataFrame:
     return pl.DataFrame(
         {
             "game_id": [1, 1, 1, 1, 1],
+            "period": [1, 1, 2, 2, 3],
+            "period_type": ["REGULAR"] * 5,
             "event_type": ["FACEOFF", "CHANGE", "GOAL", "SHOT", "GAME_END"],
             "home_score": [0, 0, 1, 1, 1],
             "away_score": [0, 0, 0, 0, 0],
@@ -66,6 +68,39 @@ def test_lite_inherits_the_full_values():
 def test_missing_inputs_fail_loudly():
     with pytest.raises(ValueError, match="home_skaters"):
         add_in_game_wp(_pbp().drop("home_skaters"))
+
+
+@pytest.mark.parametrize("col", ["period", "period_type"])
+def test_the_refit_inputs_are_required(col):
+    # the 2026-12-11 refit reads period (its overtime term) and period_type (shootout attempts)
+    with pytest.raises(ValueError, match=col):
+        add_in_game_wp(_pbp().drop(col))
+
+
+def test_a_shootout_attempt_scores_as_tied_overtime():
+    tied_ot = {
+        "home_score": [2],
+        "away_score": [2],
+        "game_seconds_remaining": [0.0],
+        "home_goalie_in": [1],
+        "away_goalie_in": [1],
+        "event_type": ["SHOT"],
+        "event_team_abbr": ["TOR"],
+        "game_id": [1],
+    }
+    ot = pl.DataFrame({**tied_ot, "period": [4], "period_type": ["OT"], "home_skaters": [3], "away_skaters": [3]})
+    # the pbp marks a shootout attempt 1-v-0 with the shooter's goalie out
+    so = pl.DataFrame(
+        {
+            **tied_ot,
+            "period": [5],
+            "period_type": ["SHOOTOUT"],
+            "home_skaters": [1],
+            "away_skaters": [0],
+            "away_goalie_in": [0],
+        }
+    )
+    assert add_in_game_wp(so)["home_win_prob"][0] == pytest.approx(add_in_game_wp(ot)["home_win_prob"][0], abs=1e-12)
 
 
 def test_empty_season_gets_typed_null_columns():

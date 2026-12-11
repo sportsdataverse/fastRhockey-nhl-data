@@ -67,14 +67,18 @@ CONSTANTS_MODULES = {
 }
 CONSTANTS_FILES = (WP_MODEL, *CONSTANTS_MODULES)
 # the features fastRhockey's game story builds, in the model's order: a model on other features
-# needs a fastRhockey release before it is published
+# needs a fastRhockey release before it is published. These are the 2026-12-11 refit's
+# (sportsdataverse-py #1622, fastRhockey #124); an older fastRhockey refuses a file on other
+# features and scores with the fit bundled in it.
 WP_FEATURES = (
     "score_diff",
-    "sqrt_sec_remaining",
+    "score_diff_per_sqrt_time",
     "strength_diff",
     "home_goalie_pulled",
     "away_goalie_pulled",
-    "pregame_logit",
+    "pregame_logit_x_sqrt_time",
+    "sqrt_time",
+    "pregame_logit_x_overtime",
 )
 
 
