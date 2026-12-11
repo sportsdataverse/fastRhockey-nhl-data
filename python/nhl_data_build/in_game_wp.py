@@ -9,10 +9,11 @@ prior, ``win_prob_from_margin(hfa)``, so the columns match ``nhl_game_story``'s 
 Two columns are appended after every existing column; rows and existing columns are unchanged:
 
 * ``home_win_prob`` -- the home team's win probability given the game state on the row (period,
-  score, time remaining, strength, pulled goalies; a shootout attempt scores as tied overtime);
+  score, time remaining, strength, pulled goalies; a tied shootout attempt scores as tied overtime);
 * ``away_win_prob`` -- ``1 - home_win_prob``.
 
-A row whose state is incomplete (a null score, clock or skater count) gets null, not NaN.
+A row whose state is incomplete (a null period, score, clock or skater count) gets null, not NaN; a
+null ``period_type`` scores the row as an ordinary, non-shootout play.
 ``nhl_pbp_lite`` is the full pbp minus CHANGE rows, so it inherits the same values.
 """
 

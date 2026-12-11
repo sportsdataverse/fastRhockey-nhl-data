@@ -73,11 +73,12 @@ def test_missing_inputs_fail_loudly():
 @pytest.mark.parametrize("col", ["period", "period_type"])
 def test_the_refit_inputs_are_required(col):
     # the 2026-12-11 refit reads period (its overtime term) and period_type (shootout attempts)
-    with pytest.raises(ValueError, match=col):
+    with pytest.raises(ValueError, match=rf"in-game WP needs \['{col}'\]"):
         add_in_game_wp(_pbp().drop(col))
 
 
 def test_a_shootout_attempt_scores_as_tied_overtime():
+    # sdv-py's scorer behavior through the pin: fails if the pinned sportsdataverse-py predates the refit
     tied_ot = {
         "home_score": [2],
         "away_score": [2],
