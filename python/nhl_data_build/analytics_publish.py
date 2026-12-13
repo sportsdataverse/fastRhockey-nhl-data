@@ -23,8 +23,8 @@ Families (``--only``):
   predictions. A season's first game date has no snapshot, so its games get no pregame rows.
 
 Held and blocked analytics are registered so ``--list`` shows them, and are never built or uploaded:
-the RAPM-derived tables wait for the sdv-py RAPM fixes; the microstat tables need an api-web pbp
-source sdv-py does not expose yet; EDGE needs a public ``detail_frames`` builder. The shift-dependent
+the microstat tables need an api-web pbp source sdv-py does not expose yet; EDGE needs a public
+``detail_frames`` builder. The shift-dependent
 tables skip 2025-2027, whose ``nhl_shifts`` carry the NHL API's mojibake team name until the
 ingestion repair republishes them.
 
@@ -44,6 +44,7 @@ import dataclasses
 import datetime as dt
 import importlib.metadata
 import json
+import re
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -68,7 +69,6 @@ FORMATS = ("rds", "csv", "parquet")  # parquet last: a matching parquet means it
 PRODUCER = "python/nhl_data_build/analytics_publish.py"
 PKG_FUNCTION: dict[str, str] = {}
 
-_RAPM_HOLD = "held: RAPM-derived; waits for the sdv-py RAPM fixes (grouped CV folds, exact ridge solve)"
 _WEB_PBP_BLOCK = "blocked: needs api-web (Task-0.1) pbp; sdv-py has no public source or converter yet"
 _EDGE_BLOCK = "blocked: sdv-py has no public builder for the EDGE detail_frames"
 
@@ -87,9 +87,9 @@ class Analytic:
 ANALYTICS: tuple[Analytic, ...] = (
     Analytic("nhl_goalie_gsax", "impact", "nhl_goalie_gsax", "goalie-season"),
     Analytic("nhl_special_teams_value", "impact", "nhl_special_teams_value", "skater-season", shift_dependent=True),
-    Analytic("nhl_skater_rapm", "impact", "nhl_skater_rapm", "skater-season", shift_dependent=True, blocked=_RAPM_HOLD),
-    Analytic("nhl_unit_ratings", "impact", "nhl_unit_ratings", "unit-season", shift_dependent=True, blocked=_RAPM_HOLD),
-    Analytic("nhl_skater_war", "impact", "nhl_skater_war", "skater-season", shift_dependent=True, blocked=_RAPM_HOLD),
+    Analytic("nhl_skater_rapm", "impact", "nhl_skater_rapm", "skater-season", shift_dependent=True),
+    Analytic("nhl_unit_ratings", "impact", "nhl_unit_ratings", "unit-season", shift_dependent=True),
+    Analytic("nhl_skater_war", "impact", "nhl_skater_war", "skater-season", shift_dependent=True),
     Analytic("nhl_expected_assists", "microstat", "nhl_expected_assists", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_faceoff_value", "microstat", "nhl_faceoff_value", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_penalty_value", "microstat", "nhl_penalty_value", "player-season", blocked=_WEB_PBP_BLOCK),
@@ -198,22 +198,94 @@ def memoized_team_rating_loaders(inputs: SeasonInputs) -> Iterator[None]:
 
 def _with_season(df: pl.DataFrame, season: int) -> pl.DataFrame:
     if "season" in df.columns:
-        return df.with_columns(pl.col("season").cast(pl.Int64))
+        df = df.with_columns(pl.col("season").cast(pl.Int64))
+        if df.height and not (df["season"] == season).all():
+            raise ValueError(f"season column {df['season'].unique().to_list()} is not {season}")
+        return df
     return df.select(pl.lit(season, dtype=pl.Int64).alias("season"), pl.all())
 
 
 def build_impact(season: int, inputs: SeasonInputs, tags: set[str]) -> dict[str, pl.DataFrame]:
-    """``nhl_goalie_gsax`` / ``nhl_special_teams_value`` for one season."""
+    """The player- and unit-season impact tables for one season; an impact tag with no builder raises."""
     from sportsdataverse.nhl.nhl_gsax import nhl_goalie_gsax
+    from sportsdataverse.nhl.nhl_rapm import nhl_skater_rapm
     from sportsdataverse.nhl.nhl_special_teams import nhl_special_teams_value
+    from sportsdataverse.nhl.nhl_unit_ratings import nhl_unit_ratings
+    from sportsdataverse.nhl.nhl_war import nhl_skater_war
 
+    fns = {
+        "nhl_goalie_gsax": nhl_goalie_gsax,
+        "nhl_special_teams_value": nhl_special_teams_value,
+        "nhl_skater_rapm": nhl_skater_rapm,
+        "nhl_unit_ratings": nhl_unit_ratings,
+        "nhl_skater_war": nhl_skater_war,
+    }
+    if unknown := tags - fns.keys():
+        raise ValueError(f"no impact builder for {sorted(unknown)}")
     pbp, shifts = inputs.get("pbp", season), inputs.get("shifts", season)
-    out: dict[str, pl.DataFrame] = {}
-    if "nhl_goalie_gsax" in tags:
-        out["nhl_goalie_gsax"] = _with_season(nhl_goalie_gsax(pbp, shifts), season)
-    if "nhl_special_teams_value" in tags:
-        out["nhl_special_teams_value"] = _with_season(nhl_special_teams_value(pbp, shifts), season)
-    return out
+    return {t: _with_season(fns[t](pbp, shifts), season) for t in sorted(tags)}
+
+
+#: Each impact table's row key; a duplicate key means a join fanned out.
+IMPACT_KEYS: dict[str, tuple[str, ...]] = {
+    "nhl_goalie_gsax": ("player_id",),  # grouped by goalie id and name: two spellings would be two rows
+    "nhl_special_teams_value": ("player_id",),
+    "nhl_skater_rapm": ("player_id",),
+    "nhl_skater_war": ("player_id",),
+    "nhl_unit_ratings": ("team", "unit_ids"),
+}
+
+
+#: Tables fit by sdv-py's ridge RAPM; built only from the sdv-py commit uv.lock pins.
+RAPM_DERIVED = frozenset({"nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war"})
+
+
+def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
+    """Refuse a RAPM build from an sdv-py other than the locked one (an older venv lacks the RAPM fixes)."""
+    pin = re.search(r"sportsdataverse-py\?branch=main#([0-9a-f]{40})", lock.read_text(encoding="utf-8"))
+    have = _sdv_py_source().rsplit("@", 1)[-1]
+    if pin is None or have != pin.group(1):
+        raise SystemExit(
+            f"RAPM-derived tables need the locked sdv-py {pin and pin.group(1)[:12]}, this env has {have[:12]}; "
+            "run `uv sync --frozen`"
+        )
+
+
+#: Row floors for a completed season, 40% of the 2024 build (gsax 98, special teams 923, RAPM 1,008,
+#: WAR 1,010, units 18,613; acc0233-nhl-an4 on 2026-12-13). Units fall faster than games: 2013's
+#: 48-game, 30-team season, estimated from the 2024 frame as units over 20*82/48 min x 30/32, is
+#: ~11,200 (56 games: ~12,900), so 7,400 holds. The skater tables keep every skater with ice time
+#: (~900 even in 2013). Pregame tables are per game and keep only the 0-row allowance. A floor
+#: raised later also blocks re-uploading an older season that sits under it.
+MIN_ROWS: dict[str, int] = {
+    "nhl_goalie_gsax": 40,
+    "nhl_special_teams_value": 370,
+    "nhl_skater_rapm": 400,
+    "nhl_skater_war": 400,
+    "nhl_unit_ratings": 7400,
+}
+
+
+def _season_complete(season: int, today: dt.date | None = None) -> bool:
+    """An NHL season (end year) is over once its July has come; the floors hold only then."""
+    today = today or dt.date.today()
+    return (today.year, today.month) >= (season, 7)
+
+
+def check_frame(df: pl.DataFrame, tag: str, season: int, *, today: dt.date | None = None) -> None:
+    """Refuse a table that must not be written: an empty impact table, one under its completed-season
+    floor, a NaN/inf, a duplicated key."""
+    where = f"{tag}_{season}"
+    if df.height == 0 and BY_TAG[tag].family == "impact":
+        raise ValueError(f"{where}: 0 rows (an impact table is never empty for a played season)")
+    if (floor := MIN_ROWS.get(tag)) and df.height < floor and _season_complete(season, today):
+        raise ValueError(f"{where}: {df.height} rows, under the completed-season floor {floor}")
+    floats = [c for c, t in df.schema.items() if t.is_float()]
+    if floats and (bad := df.select(pl.sum_horizontal((~pl.col(floats).is_finite()).sum()))).item():
+        raise ValueError(f"{where}: {bad.item()} NaN/inf cells in {floats}")
+    key = IMPACT_KEYS.get(tag)
+    if key and df.height and df.select(pl.struct(key).is_duplicated().any()).item():
+        raise ValueError(f"{where}: duplicate {key}")
 
 
 def season_games(schedule: pl.DataFrame) -> pl.DataFrame:
@@ -330,6 +402,8 @@ def write_tag_season(df: pl.DataFrame, out: Path, tag: str, season: int, *, stam
 
 def build(seasons: list[int], tags: set[str], out: Path, *, inputs: SeasonInputs | None = None, log=print) -> dict:
     """Build *tags* for *seasons* into *out*; returns ``{tag: {season: rows | hold reason}}``."""
+    if tags & RAPM_DERIVED:
+        check_sdv_py_pin()
     inputs = inputs or SeasonInputs()
     stamped_at = datetime.now(timezone.utc)
     report: dict[str, dict[int, int | str]] = {t: {} for t in sorted(tags)}
@@ -350,6 +424,7 @@ def build(seasons: list[int], tags: set[str], out: Path, *, inputs: SeasonInputs
             frames = BUILDERS[family](season, inputs, todo)
             for t in sorted(todo):
                 df = frames.get(t, pl.DataFrame())
+                check_frame(df, t, season)
                 write_tag_season(df, out, t, season, stamped_at=stamped_at)
                 report[t][season] = df.height
                 log(f"  {t}_{season}: {df.height} rows")
@@ -402,6 +477,8 @@ def plan_upload(out: Path, tag: str, seasons: list[int], remote: dict[str, str])
         if not paths:
             continue
         pq = paths[-1] if paths[-1].suffix == ".parquet" else None
+        if pq is not None:
+            check_frame(pl.read_parquet(pq), tag, season)  # a --no-build upload passes the same gate as a build
         if pq is not None and remote.get(pq.name) == publish._sha256(pq) and all(p.name in remote for p in paths):
             continue
         files += [p for p in paths if p is pq or remote.get(p.name) != publish._sha256(p)]
@@ -417,6 +494,7 @@ def write_manifest(out: Path, tag: str, seasons: list[int], previous: dict, *, s
         entries[str(season)] = {
             "rows": pl.scan_parquet(pq).select(pl.len()).collect().item(),
             "built_at": datetime.fromtimestamp(pq.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
+            "source": source,  # per season: a later partial upload must not relabel older seasons
             "files": {
                 p.name: publish._sha256(p).removeprefix("sha256:")
                 for f in FORMATS

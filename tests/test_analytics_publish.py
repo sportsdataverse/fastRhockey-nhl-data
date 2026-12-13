@@ -14,6 +14,15 @@ import pytest
 from nhl_data_build import analytics_publish as ap
 from nhl_data_build import publish
 
+REAL_MIN_ROWS = dict(ap.MIN_ROWS)
+
+
+@pytest.fixture(autouse=True)
+def _no_row_floors(monkeypatch):
+    """The fixtures here are a few rows; the completed-season floors get their own test."""
+    monkeypatch.setattr(ap, "MIN_ROWS", {})
+
+
 D1, D2, D3 = dt.date(2023, 10, 10), dt.date(2023, 10, 11), dt.date(2023, 10, 12)
 
 
@@ -26,14 +35,16 @@ def test_holds_follow_the_upstream_bugs():
     for season in (2025, 2026, 2027):
         assert "mojibake" in ap.hold_reason(st, season)
         assert ap.hold_reason(gsax, season) is None  # pbp on-ice columns are clean for MTL games
-    assert "RAPM" in ap.hold_reason(rapm, 2015)
+    # the RAPM-derived tables build once sdv-py has game-grouped CV folds and the exact ridge solve
+    assert ap.hold_reason(rapm, 2015) is None
+    assert "mojibake" in ap.hold_reason(rapm, 2025)
     assert ap.hold_reason(ap.BY_TAG["nhl_faceoff_value"], 2024).startswith("blocked")
 
 
 def test_select_tags_never_selects_a_blocked_analytic():
     every = ap.select_tags("all")
     assert every == {a.tag for a in ap.ANALYTICS if not a.blocked}
-    assert "nhl_skater_rapm" not in ap.select_tags("impact,nhl_skater_rapm")
+    assert {"nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war"} <= ap.select_tags("impact")
     # predictions and props are held for sdv-py fixes (NaN probabilities, the 20232024 season)
     assert ap.select_tags("pregame") == {"nhl_team_ratings", "nhl_score_distribution", "nhl_total_goals_distribution"}
     with pytest.raises(SystemExit):
@@ -231,3 +242,127 @@ def test_an_empty_rebuild_removes_the_stale_season(tmp_path):
     _built(tmp_path, tag, 2024)
     ap.write_tag_season(pl.DataFrame(), tmp_path, tag, 2024, stamped_at=dt.datetime(2026, 11, 30))
     assert not any(ap.asset_path(tmp_path, tag, 2024, f).exists() for f in ap.FORMATS)
+
+
+# ----------------------------------------------------------------------------- impact builders and gate
+
+IMPACT = ("nhl_goalie_gsax", "nhl_special_teams_value", "nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war")
+
+
+@pytest.fixture
+def fake_impact(monkeypatch):
+    """Each impact function returns a one-row frame naming itself, so a missing call shows as a missing tag."""
+    called = []
+    for mod, fn in (
+        ("nhl_gsax", "nhl_goalie_gsax"),
+        ("nhl_special_teams", "nhl_special_teams_value"),
+        ("nhl_rapm", "nhl_skater_rapm"),
+        ("nhl_unit_ratings", "nhl_unit_ratings"),
+        ("nhl_war", "nhl_skater_war"),
+    ):
+
+        def stub(pbp, shifts, _fn=fn, **_):
+            called.append(_fn)
+            return pl.DataFrame({"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "fn": [_fn]})
+
+        monkeypatch.setattr(importlib.import_module(f"sportsdataverse.nhl.{mod}"), fn, stub)
+    return called
+
+
+def test_build_impact_builds_every_impact_tag(fake_impact):
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    frames = ap.build_impact(2024, inputs, set(IMPACT))
+    assert sorted(fake_impact) == sorted(IMPACT)
+    for t in IMPACT:
+        assert frames[t].height == 1 and frames[t]["fn"][0] == t and frames[t]["season"][0] == 2024
+    assert {a.tag for a in ap.ANALYTICS if a.family == "impact" and not a.blocked} == set(IMPACT)
+    with pytest.raises(ValueError, match="no impact builder"):
+        ap.build_impact(2024, inputs, {"nhl_nope"})
+
+
+def test_check_frame_refuses_empty_nonfinite_and_duplicate_tables():
+    ok = pl.DataFrame({"player_id": [1, 2], "xg_rapm": [0.1, -0.1]})
+    ap.check_frame(ok, "nhl_skater_rapm", 2024)
+    ap.check_frame(pl.DataFrame(), "nhl_team_ratings", 2024)  # a pregame table may be empty (no game dates)
+    with pytest.raises(ValueError, match="0 rows"):
+        ap.check_frame(pl.DataFrame(), "nhl_skater_rapm", 2024)
+    with pytest.raises(ValueError, match="NaN/inf"):
+        ap.check_frame(ok.with_columns(xg_rapm=pl.Series([0.1, float("nan")])), "nhl_skater_rapm", 2024)
+    with pytest.raises(ValueError, match="NaN/inf"):
+        ap.check_frame(ok.with_columns(xg_rapm=pl.Series([float("inf"), 0.0])), "nhl_team_ratings", 2024)
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.check_frame(ok.with_columns(player_id=pl.lit(1)), "nhl_skater_rapm", 2024)
+    two = ok.with_columns(war=pl.Series([1.0, float("nan")]))  # NaN in the second float column only
+    with pytest.raises(ValueError, match="1 NaN/inf"):
+        ap.check_frame(two, "nhl_skater_war", 2024)
+    for tag in ("nhl_skater_war", "nhl_goalie_gsax", "nhl_special_teams_value"):
+        with pytest.raises(ValueError, match="duplicate"):
+            ap.check_frame(ok.with_columns(player_id=pl.lit(1)), tag, 2024)
+    units = pl.DataFrame({"team": ["AAA", "BBB"], "unit_ids": ["1-2-3", "1-2-3"], "unit_value": [1.0, 2.0]})
+    ap.check_frame(units, "nhl_unit_ratings", 2024)  # the same trio on two teams is two units
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.check_frame(units.with_columns(team=pl.lit("AAA")), "nhl_unit_ratings", 2024)
+
+
+def test_completed_season_row_floors(monkeypatch):
+    monkeypatch.setattr(ap, "MIN_ROWS", REAL_MIN_ROWS)
+    floor = REAL_MIN_ROWS["nhl_skater_rapm"]
+    over = pl.DataFrame({"player_id": range(floor), "xg_rapm": [0.0] * floor})
+    under = over.head(floor - 1)
+    done, live = dt.date(2025, 7, 1), dt.date(2025, 6, 30)
+    ap.check_frame(over, "nhl_skater_rapm", 2025, today=done)
+    with pytest.raises(ValueError, match="completed-season floor"):
+        ap.check_frame(under, "nhl_skater_rapm", 2025, today=done)
+    ap.check_frame(under, "nhl_skater_rapm", 2025, today=live)  # a season still in play is not floored
+    ap.check_frame(under.head(1), "nhl_team_ratings", 2024, today=done)  # pregame: no floor
+    assert set(REAL_MIN_ROWS) == set(ap.IMPACT_KEYS)  # every impact table has a floor
+
+
+def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypatch):
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    monkeypatch.setattr(ap, "check_sdv_py_pin", lambda: None)
+    rapm = importlib.import_module("sportsdataverse.nhl.nhl_rapm")
+    monkeypatch.setattr(
+        rapm, "nhl_skater_rapm", lambda pbp, shifts, **_: pl.DataFrame({"player_id": [1], "v": [float("nan")]})
+    )
+    with pytest.raises(ValueError, match="NaN/inf"):
+        ap.build([2024], {"nhl_skater_rapm"}, tmp_path, inputs=inputs, log=lambda *_: None)
+    assert not list(tmp_path.rglob("*.parquet"))
+
+
+def test_with_season_refuses_another_season():
+    assert ap._with_season(pl.DataFrame({"x": [1]}), 2024)["season"].to_list() == [2024]
+    assert ap._with_season(pl.DataFrame({"season": ["2024"]}), 2024)["season"].to_list() == [2024]
+    with pytest.raises(ValueError, match="is not 2024"):
+        ap._with_season(pl.DataFrame({"season": [20232024]}), 2024)
+
+
+def test_rapm_builds_only_from_the_locked_sdv_py(tmp_path, monkeypatch):
+    sha = "a" * 40
+    lock = tmp_path / "uv.lock"
+    lock.write_text(f'source = {{ git = "https://github.com/sportsdataverse/sportsdataverse-py?branch=main#{sha}" }}\n')
+    monkeypatch.setattr(ap, "_sdv_py_source", lambda: f"sportsdataverse/sportsdataverse-py@{sha}")
+    ap.check_sdv_py_pin(lock)
+    monkeypatch.setattr(ap, "_sdv_py_source", lambda: "sportsdataverse/sportsdataverse-py@" + "b" * 40)
+    with pytest.raises(SystemExit, match="uv sync --frozen"):
+        ap.check_sdv_py_pin(lock)
+    with pytest.raises(SystemExit):  # build() runs the check before any input is loaded
+        ap.build([2024], {"nhl_unit_ratings"}, tmp_path, inputs=object(), log=lambda *_: None)
+
+
+def test_upload_plan_gates_a_file_from_an_earlier_build(tmp_path):
+    bad = pl.DataFrame({"player_id": [1, 1], "xg_rapm": [0.1, 0.2]})
+    ap.write_tag_season(bad, tmp_path, "nhl_skater_rapm", 2024, stamped_at=dt.datetime(2026, 12, 13))
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.plan_upload(tmp_path, "nhl_skater_rapm", [2024], {})
+
+
+def test_manifest_records_the_source_per_season(tmp_path):
+    ok = pl.DataFrame({"player_id": [1], "xg_rapm": [0.1]})
+    ap.write_tag_season(ok, tmp_path, "nhl_skater_rapm", 2024, stamped_at=dt.datetime(2026, 12, 13))
+    prev = {"seasons": {"2023": {"rows": 1, "source": "old@1"}}}
+    path = ap.write_manifest(tmp_path, "nhl_skater_rapm", [2024], prev, source="new@2", producer="p@0")
+    seasons = json.loads(path.read_text())["seasons"]
+    assert seasons["2024"]["source"] == "new@2" and seasons["2023"]["source"] == "old@1"
