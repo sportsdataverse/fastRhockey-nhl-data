@@ -62,7 +62,8 @@ def _plausible(v: str) -> bool:
 
 # Blocks a word-by-word repair may produce: Latin only (NHL names are Latin script). The whole-string
 # rule keeps fastRhockey's wider table; the word pass must not add Greek/Cyrillic false positives.
-_LATIN = ((0x00A0, 0x024F), (0x1E00, 0x1EFF))
+# Latin-1 Supplement, Latin Extended-A/B, Latin Extended Additional, General Punctuation (’ –).
+_LATIN = ((0x00A0, 0x024F), (0x1E00, 0x1EFF), (0x2000, 0x206F))
 
 
 def _latin(v: str) -> bool:

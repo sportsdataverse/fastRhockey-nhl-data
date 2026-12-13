@@ -46,6 +46,13 @@ def test_word_pass_keeps_only_latin_repairs():
     assert fix_mojibake_str("PEÑ’S Montréal") == "PEÑ’S Montréal"
 
 
+def test_word_pass_repairs_curly_punctuation():
+    # "O’Reilly" double-encoded: the apostrophe is General Punctuation, still a Latin-name repair.
+    broken = "O’Reilly".encode("utf-8").decode("cp1252")
+    assert fix_mojibake_str(broken) == "O’Reilly"
+    assert fix_mojibake_str(f"Tim Stützle {broken}") == "Tim Stützle O’Reilly"
+
+
 def test_repairs_triple_encoding():
     once = "Montréal".encode("utf-8").decode("latin-1")
     twice = once.encode("utf-8").decode("latin-1")

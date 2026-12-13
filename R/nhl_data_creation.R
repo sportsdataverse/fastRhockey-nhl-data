@@ -390,22 +390,29 @@ if (!exists(".fix_mojibake", envir = asNamespace("fastRhockey"), inherits = FALS
   # Same rule as python/nhl_data_build/mojibake.py; a correct string is left as is.
   latin <- function(s) {
     cp <- utf8ToInt(s)
-    isTRUE(all(cp < 128L | (cp >= 0xA0L & cp <= 0x24FL) | (cp >= 0x1E00L & cp <= 0x1EFFL)))
+    isTRUE(all(cp < 128L | (cp >= 0xA0L & cp <= 0x24FL) | (cp >= 0x1E00L & cp <= 0x1EFFL) |
+      (cp >= 0x2000L & cp <= 0x206FL)))
   }
   for (col in names(df)) {
-    if (!is.character(df[[col]])) next
-    x <- .fix_mojibake(df[[col]])
+    v <- df[[col]]
+    if (!is.character(v)) next
+    # Repair each distinct non-ASCII value once and map it back (a season of pbp has ~1M rows).
+    u <- unique(v[!is.na(v) & grepl("[^\\x01-\\x7f]", v, perl = TRUE)])
+    if (length(u) == 0L) next
+    f <- .fix_mojibake(u)
     # text can mix a correct and a broken name ("ON: Tim St\u00fctzle; OFF: ..."): repair it word by
     # word, keeping a word's repair only when it is Latin script. The appended space keeps a trailing
     # space, which strsplit() would drop.
-    mixed <- which(!is.na(x) & x == df[[col]] & grepl(" ", x, fixed = TRUE) &
-      grepl("[^\\x01-\\x7f]", x, perl = TRUE))
-    x[mixed] <- vapply(strsplit(paste0(x[mixed], " "), " ", fixed = TRUE), function(p) {
-      f <- .fix_mojibake(p)
-      keep <- vapply(f, latin, logical(1))
-      paste(ifelse(keep, f, p), collapse = " ")
+    mixed <- which(f == u & grepl(" ", u, fixed = TRUE))
+    f[mixed] <- vapply(strsplit(paste0(u[mixed], " "), " ", fixed = TRUE), function(p) {
+      r <- .fix_mojibake(p)
+      keep <- vapply(r, latin, logical(1))
+      paste(ifelse(keep, r, p), collapse = " ")
     }, character(1))
-    df[[col]] <- x
+    i <- match(v, u)
+    hit <- !is.na(i)
+    v[hit] <- f[i[hit]]
+    df[[col]] <- v
   }
 
   df
