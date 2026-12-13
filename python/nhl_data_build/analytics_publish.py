@@ -252,8 +252,11 @@ def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
 
 
 #: Row floors for a completed season, 40% of the 2024 build (gsax 98, special teams 923, RAPM 1,008,
-#: WAR 1,010, units 18,613; acc0233-nhl-an4 on 2026-12-13): roomy for 2013's 48-game lockout season
-#: and 2020's pause. Pregame tables are per game and keep only the 0-row allowance.
+#: WAR 1,010, units 18,613; acc0233-nhl-an4 on 2026-12-13). Units fall faster than games: 2013's
+#: 48-game, 30-team season, estimated from the 2024 frame as units over 20*82/48 min x 30/32, is
+#: ~11,200 (56 games: ~12,900), so 7,400 holds. The skater tables keep every skater with ice time
+#: (~900 even in 2013). Pregame tables are per game and keep only the 0-row allowance. A floor
+#: raised later also blocks re-uploading an older season that sits under it.
 MIN_ROWS: dict[str, int] = {
     "nhl_goalie_gsax": 40,
     "nhl_special_teams_value": 370,
