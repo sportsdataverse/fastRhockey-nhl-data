@@ -2,35 +2,5 @@ season 2026: handedness on 55,757/55,758 roster rows (100.0%)
 season 2026: 2472663 rows across 18 datasets -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl
 season 2026: schedule (1394 games) -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl/schedules
 [pregame] 2026: no captures
-To get started with GitHub CLI, please run:  gh auth login
-Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.
-Traceback (most recent call last):
-  File "<frozen runpy>", line 203, in _run_module_as_main
-  File "<frozen runpy>", line 88, in _run_code
-  File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_19_publish.py", line 40, in <module>
-    raise SystemExit(main())
-                     ~~~~^^
-  File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_19_publish.py", line 34, in main
-    done = publish_season(a.out_dir, season, repo=a.repo, dry_run=a.dry_run)
-  File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_build/publish.py", line 141, in publish_season
-    remote = _release_digests(tag, repo)
-  File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_build/publish.py", line 90, in _release_digests
-    out = _gh(["api", f"repos/{repo}/releases/tags/{tag}", "--jq", r'.assets[] | "\(.name)\t\(.digest)"'])
-  File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_build/publish.py", line 70, in _gh
-    return subprocess.run(
-           ~~~~~~~~~~~~~~^
-        ["gh", *args],
-        ^^^^^^^^^^^^^^
-    ...<3 lines>...
-        timeout=600,  # fail fast instead of hanging the daily workflow on a stuck upload/auth prompt
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    ).stdout
-    ^
-  File "/root/.local/share/uv/python/cpython-3.13.15-linux-x86_64-gnu/lib/python3.13/subprocess.py", line 577, in run
-    raise CalledProcessError(retcode, process.args,
-                             output=stdout, stderr=stderr)
-subprocess.CalledProcessError: Command '['gh', 'api', 'repos/sportsdataverse/sportsdataverse-data/releases/tags/nhl_pbp_full', '--jq', '.assets[] | "\\(.name)\\t\\(.digest)"']' returned non-zero exit status 4.
-push rejected (attempt 1); syncing with origin
-push rejected (attempt 2); syncing with origin
-push rejected (attempt 3); syncing with origin
-::error ::push still rejected after 3 attempts: NHL Data Updated (Start: 2026 End: 2026)
+2026: 11 assets uploaded
+pushed: NHL Data Updated (Start: 2026 End: 2026) (attempt 1)
