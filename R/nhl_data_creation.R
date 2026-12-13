@@ -350,6 +350,13 @@ DATASETS <- tibble::tribble(
 #      most useful scalar: if every element has a `$default` key (the NHL
 #      localized-name pattern), pull that. Otherwise JSON-stringify so the
 #      cell survives as character.
+# The shiftcharts-name repair lives in fastRhockey (#118); stop here rather than inside the
+# per-dataset tryCatch, where a missing helper would skip every dataset with only a warning.
+if (!exists(".fix_mojibake", envir = asNamespace("fastRhockey"), inherits = FALSE)) {
+  cli::cli_abort("fastRhockey has no .fix_mojibake: reinstall sportsdataverse/fastRhockey (>= #118).")
+}
+.fix_mojibake <- utils::getFromNamespace(".fix_mojibake", "fastRhockey")
+
 .flatten_struct_cols <- function(df) {
   if (!is.data.frame(df) || nrow(df) == 0) return(df)
 
@@ -381,15 +388,23 @@ DATASETS <- tibble::tribble(
   # Repair double-encoded text ("MontrÃ©al" -> "Montréal"): raw finals captured before
   # fastRhockey #118 (2026-11-30) carry the shiftcharts names that way, into shifts and pbp.
   # Same rule as python/nhl_data_build/mojibake.py; a correct string is left as is.
-  fix <- utils::getFromNamespace(".fix_mojibake", "fastRhockey")
+  latin <- function(s) {
+    cp <- utf8ToInt(s)
+    isTRUE(all(cp < 128L | (cp >= 0xA0L & cp <= 0x24FL) | (cp >= 0x1E00L & cp <= 0x1EFFL)))
+  }
   for (col in names(df)) {
     if (!is.character(df[[col]])) next
-    x <- fix(df[[col]])
-    # text can mix a correct and a broken name ("ON: Tim St\u00fctzle; OFF: ..."): repair word by word
+    x <- .fix_mojibake(df[[col]])
+    # text can mix a correct and a broken name ("ON: Tim St\u00fctzle; OFF: ..."): repair it word by
+    # word, keeping a word's repair only when it is Latin script. The appended space keeps a trailing
+    # space, which strsplit() would drop.
     mixed <- which(!is.na(x) & x == df[[col]] & grepl(" ", x, fixed = TRUE) &
       grepl("[^\\x01-\\x7f]", x, perl = TRUE))
-    x[mixed] <- vapply(strsplit(x[mixed], " ", fixed = TRUE),
-                       function(p) paste(fix(p), collapse = " "), character(1))
+    x[mixed] <- vapply(strsplit(paste0(x[mixed], " "), " ", fixed = TRUE), function(p) {
+      f <- .fix_mojibake(p)
+      keep <- vapply(f, latin, logical(1))
+      paste(ifelse(keep, f, p), collapse = " ")
+    }, character(1))
     df[[col]] <- x
   }
 

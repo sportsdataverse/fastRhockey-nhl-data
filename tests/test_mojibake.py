@@ -18,8 +18,16 @@ def test_repairs_double_encoded_strings():
         assert fix_mojibake_str(broken) == fixed
 
 
+def test_repairs_through_the_cp1252_table():
+    # U+02C6 maps back to byte 0x88 (cp1252); 0x8D is undefined in cp1252 and kept as the latin-1 byte
+    assert fix_mojibake_str("PastrÅˆÃ¡k") == "Pastrňák"
+    assert fix_mojibake_str("KuÄ\x8dera") == "Kučera"
+
+
 def test_leaves_correct_and_ascii_strings_alone():
-    for ok in ("Montréal Canadiens", "Slafkovský", "Sam Montembeault", "Zibanejad", "", None):
+    # "CAFÉ’S" round-trips to bytes that decode as UTF-8 but to IPA, so the plausibility rule keeps it;
+    # a trailing space survives the word-by-word pass
+    for ok in ("Montréal Canadiens", "Slafkovský", "Sam Montembeault", "Zibanejad", "", None, "CAFÉ’S", "Tim Stützle "):
         assert fix_mojibake_str(ok) == ok
 
 
@@ -30,6 +38,12 @@ def test_repairs_a_mixed_player_list_name_by_name():
     # play_by_play_2025 description
     desc = "ON: Tim Stützle; OFF: Leevi MerilÃ¤inen"
     assert fix_mojibake_str(desc) == "ON: Tim Stützle; OFF: Leevi Meriläinen"
+
+
+def test_word_pass_keeps_only_latin_repairs():
+    # alone, "PEÑ’S" would round-trip to Cyrillic "PEђS" (fastRhockey's wider whole-string table allows
+    # it); the word-by-word pass accepts Latin script only, so this correct text stays as it is
+    assert fix_mojibake_str("PEÑ’S Montréal") == "PEÑ’S Montréal"
 
 
 def test_repairs_triple_encoding():

@@ -46,7 +46,7 @@ def _undo(v: str) -> str | None:
             except UnicodeEncodeError:
                 return None
             b = enc[0]
-        if b == 0:
+        if b == 0:  # R strings cannot hold NUL, so R never reaches this; Python can
             return None
         out.append(b)
     try:
@@ -60,10 +60,16 @@ def _plausible(v: str) -> bool:
     return bool(hi) and all(any(lo <= cp <= up for lo, up in _OK) for cp in hi)
 
 
-def fix_mojibake_str(v: str | None) -> str | None:
-    """Repair one double-encoded string; anything that does not round-trip comes back as is."""
-    if v is None:
-        return None
+# Blocks a word-by-word repair may produce: Latin only (NHL names are Latin script). The whole-string
+# rule keeps fastRhockey's wider table; the word pass must not add Greek/Cyrillic false positives.
+_LATIN = ((0x00A0, 0x024F), (0x1E00, 0x1EFF))
+
+
+def _latin(v: str) -> bool:
+    return all(any(lo <= ord(c) <= up for lo, up in _LATIN) for c in v if ord(c) >= 128)
+
+
+def _fix_whole(v: str) -> str:
     best = v
     cur: str | None = v
     for _ in range(3):
@@ -72,10 +78,18 @@ def fix_mojibake_str(v: str | None) -> str | None:
             break
         if _plausible(cur):
             best = cur
+    return best
+
+
+def fix_mojibake_str(v: str | None) -> str | None:
+    """Repair one double-encoded string; anything that does not round-trip comes back as is."""
+    if v is None:
+        return None
+    best = _fix_whole(v)
     if best == v and " " in v:
         # text can mix a correct name with a broken one ("ON: Tim Stützle; OFF: Leevi MerilÃ¤inen"):
-        # repair it word by word
-        return " ".join(fix_mojibake_str(p) or "" for p in v.split(" "))
+        # repair it word by word, keeping a word's repair only when it is Latin script
+        return " ".join(f if _latin(f := _fix_whole(w)) else w for w in v.split(" "))
     return best
 
 
