@@ -251,11 +251,32 @@ def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
         )
 
 
-def check_frame(df: pl.DataFrame, tag: str, season: int) -> None:
-    """Refuse a table that must not be written: an empty impact table, a NaN/inf, a duplicated key."""
+#: Row floors for a completed season, 40% of the 2024 build (gsax 98, special teams 923, RAPM 1,008,
+#: WAR 1,010, units 18,613; acc0233-nhl-an4 on 2026-12-13): roomy for 2013's 48-game lockout season
+#: and 2020's pause. Pregame tables are per game and keep only the 0-row allowance.
+MIN_ROWS: dict[str, int] = {
+    "nhl_goalie_gsax": 40,
+    "nhl_special_teams_value": 370,
+    "nhl_skater_rapm": 400,
+    "nhl_skater_war": 400,
+    "nhl_unit_ratings": 7400,
+}
+
+
+def _season_complete(season: int, today: dt.date | None = None) -> bool:
+    """An NHL season (end year) is over once its July has come; the floors hold only then."""
+    today = today or dt.date.today()
+    return (today.year, today.month) >= (season, 7)
+
+
+def check_frame(df: pl.DataFrame, tag: str, season: int, *, today: dt.date | None = None) -> None:
+    """Refuse a table that must not be written: an empty impact table, one under its completed-season
+    floor, a NaN/inf, a duplicated key."""
     where = f"{tag}_{season}"
     if df.height == 0 and BY_TAG[tag].family == "impact":
         raise ValueError(f"{where}: 0 rows (an impact table is never empty for a played season)")
+    if (floor := MIN_ROWS.get(tag)) and df.height < floor and _season_complete(season, today):
+        raise ValueError(f"{where}: {df.height} rows, under the completed-season floor {floor}")
     floats = [c for c, t in df.schema.items() if t.is_float()]
     if floats and (bad := df.select(pl.sum_horizontal((~pl.col(floats).is_finite()).sum()))).item():
         raise ValueError(f"{where}: {bad.item()} NaN/inf cells in {floats}")

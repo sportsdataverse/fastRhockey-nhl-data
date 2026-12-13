@@ -14,6 +14,15 @@ import pytest
 from nhl_data_build import analytics_publish as ap
 from nhl_data_build import publish
 
+REAL_MIN_ROWS = dict(ap.MIN_ROWS)
+
+
+@pytest.fixture(autouse=True)
+def _no_row_floors(monkeypatch):
+    """The fixtures here are a few rows; the completed-season floors get their own test."""
+    monkeypatch.setattr(ap, "MIN_ROWS", {})
+
+
 D1, D2, D3 = dt.date(2023, 10, 10), dt.date(2023, 10, 11), dt.date(2023, 10, 12)
 
 
@@ -294,6 +303,20 @@ def test_check_frame_refuses_empty_nonfinite_and_duplicate_tables():
     ap.check_frame(units, "nhl_unit_ratings", 2024)  # the same trio on two teams is two units
     with pytest.raises(ValueError, match="duplicate"):
         ap.check_frame(units.with_columns(team=pl.lit("AAA")), "nhl_unit_ratings", 2024)
+
+
+def test_completed_season_row_floors(monkeypatch):
+    monkeypatch.setattr(ap, "MIN_ROWS", REAL_MIN_ROWS)
+    floor = REAL_MIN_ROWS["nhl_skater_rapm"]
+    over = pl.DataFrame({"player_id": range(floor), "xg_rapm": [0.0] * floor})
+    under = over.head(floor - 1)
+    done, live = dt.date(2025, 7, 1), dt.date(2025, 6, 30)
+    ap.check_frame(over, "nhl_skater_rapm", 2025, today=done)
+    with pytest.raises(ValueError, match="completed-season floor"):
+        ap.check_frame(under, "nhl_skater_rapm", 2025, today=done)
+    ap.check_frame(under, "nhl_skater_rapm", 2025, today=live)  # a season still in play is not floored
+    ap.check_frame(under.head(1), "nhl_team_ratings", 2024, today=done)  # pregame: no floor
+    assert set(REAL_MIN_ROWS) == set(ap.IMPACT_KEYS)  # every impact table has a floor
 
 
 def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypatch):
