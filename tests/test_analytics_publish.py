@@ -26,14 +26,16 @@ def test_holds_follow_the_upstream_bugs():
     for season in (2025, 2026, 2027):
         assert "mojibake" in ap.hold_reason(st, season)
         assert ap.hold_reason(gsax, season) is None  # pbp on-ice columns are clean for MTL games
-    assert "RAPM" in ap.hold_reason(rapm, 2015)
+    # the RAPM-derived tables build once sdv-py has game-grouped CV folds and the exact ridge solve
+    assert ap.hold_reason(rapm, 2015) is None
+    assert "mojibake" in ap.hold_reason(rapm, 2025)
     assert ap.hold_reason(ap.BY_TAG["nhl_faceoff_value"], 2024).startswith("blocked")
 
 
 def test_select_tags_never_selects_a_blocked_analytic():
     every = ap.select_tags("all")
     assert every == {a.tag for a in ap.ANALYTICS if not a.blocked}
-    assert "nhl_skater_rapm" not in ap.select_tags("impact,nhl_skater_rapm")
+    assert {"nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war"} <= ap.select_tags("impact")
     # predictions and props are held for sdv-py fixes (NaN probabilities, the 20232024 season)
     assert ap.select_tags("pregame") == {"nhl_team_ratings", "nhl_score_distribution", "nhl_total_goals_distribution"}
     with pytest.raises(SystemExit):

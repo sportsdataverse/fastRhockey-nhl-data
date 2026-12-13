@@ -23,8 +23,8 @@ Families (``--only``):
   predictions. A season's first game date has no snapshot, so its games get no pregame rows.
 
 Held and blocked analytics are registered so ``--list`` shows them, and are never built or uploaded:
-the RAPM-derived tables wait for the sdv-py RAPM fixes; the microstat tables need an api-web pbp
-source sdv-py does not expose yet; EDGE needs a public ``detail_frames`` builder. The shift-dependent
+the microstat tables need an api-web pbp source sdv-py does not expose yet; EDGE needs a public
+``detail_frames`` builder. The shift-dependent
 tables skip 2025-2027, whose ``nhl_shifts`` carry the NHL API's mojibake team name until the
 ingestion repair republishes them.
 
@@ -68,7 +68,6 @@ FORMATS = ("rds", "csv", "parquet")  # parquet last: a matching parquet means it
 PRODUCER = "python/nhl_data_build/analytics_publish.py"
 PKG_FUNCTION: dict[str, str] = {}
 
-_RAPM_HOLD = "held: RAPM-derived; waits for the sdv-py RAPM fixes (grouped CV folds, exact ridge solve)"
 _WEB_PBP_BLOCK = "blocked: needs api-web (Task-0.1) pbp; sdv-py has no public source or converter yet"
 _EDGE_BLOCK = "blocked: sdv-py has no public builder for the EDGE detail_frames"
 
@@ -87,9 +86,9 @@ class Analytic:
 ANALYTICS: tuple[Analytic, ...] = (
     Analytic("nhl_goalie_gsax", "impact", "nhl_goalie_gsax", "goalie-season"),
     Analytic("nhl_special_teams_value", "impact", "nhl_special_teams_value", "skater-season", shift_dependent=True),
-    Analytic("nhl_skater_rapm", "impact", "nhl_skater_rapm", "skater-season", shift_dependent=True, blocked=_RAPM_HOLD),
-    Analytic("nhl_unit_ratings", "impact", "nhl_unit_ratings", "unit-season", shift_dependent=True, blocked=_RAPM_HOLD),
-    Analytic("nhl_skater_war", "impact", "nhl_skater_war", "skater-season", shift_dependent=True, blocked=_RAPM_HOLD),
+    Analytic("nhl_skater_rapm", "impact", "nhl_skater_rapm", "skater-season", shift_dependent=True),
+    Analytic("nhl_unit_ratings", "impact", "nhl_unit_ratings", "unit-season", shift_dependent=True),
+    Analytic("nhl_skater_war", "impact", "nhl_skater_war", "skater-season", shift_dependent=True),
     Analytic("nhl_expected_assists", "microstat", "nhl_expected_assists", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_faceoff_value", "microstat", "nhl_faceoff_value", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_penalty_value", "microstat", "nhl_penalty_value", "player-season", blocked=_WEB_PBP_BLOCK),
