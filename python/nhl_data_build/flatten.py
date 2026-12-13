@@ -13,6 +13,8 @@ import json
 
 import polars as pl
 
+from nhl_data_build.mojibake import fix_mojibake_frame
+
 # shots_by_period: periodDescriptor.* -> clean snake_case (R main-loop rename, keep all).
 _SBP_RENAME = {
     "periodDescriptor.number": "period",
@@ -41,8 +43,8 @@ def flatten_struct_cols(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def prepare_for_parquet(df: pl.DataFrame, key: str) -> pl.DataFrame:
-    """Flatten + apply the per-dataset tidy step (the ``shots_by_period`` rename)."""
-    df = flatten_struct_cols(df)
+    """Flatten, repair double-encoded text, then the per-dataset tidy step (``shots_by_period`` rename)."""
+    df = fix_mojibake_frame(flatten_struct_cols(df))
     if key == "shots_by_period":
         df = df.rename({k: v for k, v in _SBP_RENAME.items() if k in df.columns})
     return df
