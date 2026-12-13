@@ -378,6 +378,21 @@ DATASETS <- tibble::tribble(
     }
   }
 
+  # Repair double-encoded text ("MontrÃ©al" -> "Montréal"): raw finals captured before
+  # fastRhockey #118 (2026-11-30) carry the shiftcharts names that way, into shifts and pbp.
+  # Same rule as python/nhl_data_build/mojibake.py; a correct string is left as is.
+  fix <- utils::getFromNamespace(".fix_mojibake", "fastRhockey")
+  for (col in names(df)) {
+    if (!is.character(df[[col]])) next
+    x <- fix(df[[col]])
+    # text can mix a correct and a broken name ("ON: Tim St\u00fctzle; OFF: ..."): repair word by word
+    mixed <- which(!is.na(x) & x == df[[col]] & grepl(" ", x, fixed = TRUE) &
+      grepl("[^\\x01-\\x7f]", x, perl = TRUE))
+    x[mixed] <- vapply(strsplit(x[mixed], " ", fixed = TRUE),
+                       function(p) paste(fix(p), collapse = " "), character(1))
+    df[[col]] <- x
+  }
+
   df
 }
 
