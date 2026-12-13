@@ -44,6 +44,7 @@ import dataclasses
 import datetime as dt
 import importlib.metadata
 import json
+import re
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -197,7 +198,10 @@ def memoized_team_rating_loaders(inputs: SeasonInputs) -> Iterator[None]:
 
 def _with_season(df: pl.DataFrame, season: int) -> pl.DataFrame:
     if "season" in df.columns:
-        return df.with_columns(pl.col("season").cast(pl.Int64))
+        df = df.with_columns(pl.col("season").cast(pl.Int64))
+        if df.height and not (df["season"] == season).all():
+            raise ValueError(f"season column {df['season'].unique().to_list()} is not {season}")
+        return df
     return df.select(pl.lit(season, dtype=pl.Int64).alias("season"), pl.all())
 
 
@@ -224,10 +228,27 @@ def build_impact(season: int, inputs: SeasonInputs, tags: set[str]) -> dict[str,
 
 #: Each impact table's row key; a duplicate key means a join fanned out.
 IMPACT_KEYS: dict[str, tuple[str, ...]] = {
+    "nhl_goalie_gsax": ("player_id",),  # grouped by goalie id and name: two spellings would be two rows
+    "nhl_special_teams_value": ("player_id",),
     "nhl_skater_rapm": ("player_id",),
     "nhl_skater_war": ("player_id",),
     "nhl_unit_ratings": ("team", "unit_ids"),
 }
+
+
+#: Tables fit by sdv-py's ridge RAPM; built only from the sdv-py commit uv.lock pins.
+RAPM_DERIVED = frozenset({"nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war"})
+
+
+def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
+    """Refuse a RAPM build from an sdv-py other than the locked one (an older venv lacks the RAPM fixes)."""
+    pin = re.search(r"sportsdataverse-py\?branch=main#([0-9a-f]{40})", lock.read_text(encoding="utf-8"))
+    have = _sdv_py_source().rsplit("@", 1)[-1]
+    if pin is None or have != pin.group(1):
+        raise SystemExit(
+            f"RAPM-derived tables need the locked sdv-py {pin and pin.group(1)[:12]}, this env has {have[:12]}; "
+            "run `uv sync --frozen`"
+        )
 
 
 def check_frame(df: pl.DataFrame, tag: str, season: int) -> None:
@@ -357,6 +378,8 @@ def write_tag_season(df: pl.DataFrame, out: Path, tag: str, season: int, *, stam
 
 def build(seasons: list[int], tags: set[str], out: Path, *, inputs: SeasonInputs | None = None, log=print) -> dict:
     """Build *tags* for *seasons* into *out*; returns ``{tag: {season: rows | hold reason}}``."""
+    if tags & RAPM_DERIVED:
+        check_sdv_py_pin()
     inputs = inputs or SeasonInputs()
     stamped_at = datetime.now(timezone.utc)
     report: dict[str, dict[int, int | str]] = {t: {} for t in sorted(tags)}
@@ -430,6 +453,8 @@ def plan_upload(out: Path, tag: str, seasons: list[int], remote: dict[str, str])
         if not paths:
             continue
         pq = paths[-1] if paths[-1].suffix == ".parquet" else None
+        if pq is not None:
+            check_frame(pl.read_parquet(pq), tag, season)  # a --no-build upload passes the same gate as a build
         if pq is not None and remote.get(pq.name) == publish._sha256(pq) and all(p.name in remote for p in paths):
             continue
         files += [p for p in paths if p is pq or remote.get(p.name) != publish._sha256(p)]

@@ -284,6 +284,12 @@ def test_check_frame_refuses_empty_nonfinite_and_duplicate_tables():
         ap.check_frame(ok.with_columns(xg_rapm=pl.Series([float("inf"), 0.0])), "nhl_team_ratings", 2024)
     with pytest.raises(ValueError, match="duplicate"):
         ap.check_frame(ok.with_columns(player_id=pl.lit(1)), "nhl_skater_rapm", 2024)
+    two = ok.with_columns(war=pl.Series([1.0, float("nan")]))  # NaN in the second float column only
+    with pytest.raises(ValueError, match="1 NaN/inf"):
+        ap.check_frame(two, "nhl_skater_war", 2024)
+    for tag in ("nhl_skater_war", "nhl_goalie_gsax", "nhl_special_teams_value"):
+        with pytest.raises(ValueError, match="duplicate"):
+            ap.check_frame(ok.with_columns(player_id=pl.lit(1)), tag, 2024)
     units = pl.DataFrame({"team": ["AAA", "BBB"], "unit_ids": ["1-2-3", "1-2-3"], "unit_value": [1.0, 2.0]})
     ap.check_frame(units, "nhl_unit_ratings", 2024)  # the same trio on two teams is two units
     with pytest.raises(ValueError, match="duplicate"):
@@ -293,6 +299,7 @@ def test_check_frame_refuses_empty_nonfinite_and_duplicate_tables():
 def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypatch):
     inputs = _Inputs()
     inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    monkeypatch.setattr(ap, "check_sdv_py_pin", lambda: None)
     rapm = importlib.import_module("sportsdataverse.nhl.nhl_rapm")
     monkeypatch.setattr(
         rapm, "nhl_skater_rapm", lambda pbp, shifts, **_: pl.DataFrame({"player_id": [1], "v": [float("nan")]})
@@ -300,3 +307,39 @@ def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypat
     with pytest.raises(ValueError, match="NaN/inf"):
         ap.build([2024], {"nhl_skater_rapm"}, tmp_path, inputs=inputs, log=lambda *_: None)
     assert not list(tmp_path.rglob("*.parquet"))
+
+
+def test_with_season_refuses_another_season():
+    assert ap._with_season(pl.DataFrame({"x": [1]}), 2024)["season"].to_list() == [2024]
+    assert ap._with_season(pl.DataFrame({"season": ["2024"]}), 2024)["season"].to_list() == [2024]
+    with pytest.raises(ValueError, match="is not 2024"):
+        ap._with_season(pl.DataFrame({"season": [20232024]}), 2024)
+
+
+def test_rapm_builds_only_from_the_locked_sdv_py(tmp_path, monkeypatch):
+    sha = "a" * 40
+    lock = tmp_path / "uv.lock"
+    lock.write_text(f'source = {{ git = "https://github.com/sportsdataverse/sportsdataverse-py?branch=main#{sha}" }}\n')
+    monkeypatch.setattr(ap, "_sdv_py_source", lambda: f"sportsdataverse/sportsdataverse-py@{sha}")
+    ap.check_sdv_py_pin(lock)
+    monkeypatch.setattr(ap, "_sdv_py_source", lambda: "sportsdataverse/sportsdataverse-py@" + "b" * 40)
+    with pytest.raises(SystemExit, match="uv sync --frozen"):
+        ap.check_sdv_py_pin(lock)
+    with pytest.raises(SystemExit):  # build() runs the check before any input is loaded
+        ap.build([2024], {"nhl_unit_ratings"}, tmp_path, inputs=object(), log=lambda *_: None)
+
+
+def test_upload_plan_gates_a_file_from_an_earlier_build(tmp_path):
+    bad = pl.DataFrame({"player_id": [1, 1], "xg_rapm": [0.1, 0.2]})
+    ap.write_tag_season(bad, tmp_path, "nhl_skater_rapm", 2024, stamped_at=dt.datetime(2026, 12, 13))
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.plan_upload(tmp_path, "nhl_skater_rapm", [2024], {})
+
+
+def test_manifest_records_the_source_per_season(tmp_path):
+    ok = pl.DataFrame({"player_id": [1], "xg_rapm": [0.1]})
+    ap.write_tag_season(ok, tmp_path, "nhl_skater_rapm", 2024, stamped_at=dt.datetime(2026, 12, 13))
+    prev = {"seasons": {"2023": {"rows": 1, "source": "old@1"}}}
+    path = ap.write_manifest(tmp_path, "nhl_skater_rapm", [2024], prev, source="new@2", producer="p@0")
+    seasons = json.loads(path.read_text())["seasons"]
+    assert seasons["2024"]["source"] == "new@2" and seasons["2023"]["source"] == "old@1"
