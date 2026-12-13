@@ -233,3 +233,70 @@ def test_an_empty_rebuild_removes_the_stale_season(tmp_path):
     _built(tmp_path, tag, 2024)
     ap.write_tag_season(pl.DataFrame(), tmp_path, tag, 2024, stamped_at=dt.datetime(2026, 11, 30))
     assert not any(ap.asset_path(tmp_path, tag, 2024, f).exists() for f in ap.FORMATS)
+
+
+# ----------------------------------------------------------------------------- impact builders and gate
+
+IMPACT = ("nhl_goalie_gsax", "nhl_special_teams_value", "nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war")
+
+
+@pytest.fixture
+def fake_impact(monkeypatch):
+    """Each impact function returns a one-row frame naming itself, so a missing call shows as a missing tag."""
+    called = []
+    for mod, fn in (
+        ("nhl_gsax", "nhl_goalie_gsax"),
+        ("nhl_special_teams", "nhl_special_teams_value"),
+        ("nhl_rapm", "nhl_skater_rapm"),
+        ("nhl_unit_ratings", "nhl_unit_ratings"),
+        ("nhl_war", "nhl_skater_war"),
+    ):
+
+        def stub(pbp, shifts, _fn=fn, **_):
+            called.append(_fn)
+            return pl.DataFrame({"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "fn": [_fn]})
+
+        monkeypatch.setattr(importlib.import_module(f"sportsdataverse.nhl.{mod}"), fn, stub)
+    return called
+
+
+def test_build_impact_builds_every_impact_tag(fake_impact):
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    frames = ap.build_impact(2024, inputs, set(IMPACT))
+    assert sorted(fake_impact) == sorted(IMPACT)
+    for t in IMPACT:
+        assert frames[t].height == 1 and frames[t]["fn"][0] == t and frames[t]["season"][0] == 2024
+    assert {a.tag for a in ap.ANALYTICS if a.family == "impact" and not a.blocked} == set(IMPACT)
+    with pytest.raises(ValueError, match="no impact builder"):
+        ap.build_impact(2024, inputs, {"nhl_nope"})
+
+
+def test_check_frame_refuses_empty_nonfinite_and_duplicate_tables():
+    ok = pl.DataFrame({"player_id": [1, 2], "xg_rapm": [0.1, -0.1]})
+    ap.check_frame(ok, "nhl_skater_rapm", 2024)
+    ap.check_frame(pl.DataFrame(), "nhl_team_ratings", 2024)  # a pregame table may be empty (no game dates)
+    with pytest.raises(ValueError, match="0 rows"):
+        ap.check_frame(pl.DataFrame(), "nhl_skater_rapm", 2024)
+    with pytest.raises(ValueError, match="NaN/inf"):
+        ap.check_frame(ok.with_columns(xg_rapm=pl.Series([0.1, float("nan")])), "nhl_skater_rapm", 2024)
+    with pytest.raises(ValueError, match="NaN/inf"):
+        ap.check_frame(ok.with_columns(xg_rapm=pl.Series([float("inf"), 0.0])), "nhl_team_ratings", 2024)
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.check_frame(ok.with_columns(player_id=pl.lit(1)), "nhl_skater_rapm", 2024)
+    units = pl.DataFrame({"team": ["AAA", "BBB"], "unit_ids": ["1-2-3", "1-2-3"], "unit_value": [1.0, 2.0]})
+    ap.check_frame(units, "nhl_unit_ratings", 2024)  # the same trio on two teams is two units
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.check_frame(units.with_columns(team=pl.lit("AAA")), "nhl_unit_ratings", 2024)
+
+
+def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypatch):
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    rapm = importlib.import_module("sportsdataverse.nhl.nhl_rapm")
+    monkeypatch.setattr(
+        rapm, "nhl_skater_rapm", lambda pbp, shifts, **_: pl.DataFrame({"player_id": [1], "v": [float("nan")]})
+    )
+    with pytest.raises(ValueError, match="NaN/inf"):
+        ap.build([2024], {"nhl_skater_rapm"}, tmp_path, inputs=inputs, log=lambda *_: None)
+    assert not list(tmp_path.rglob("*.parquet"))

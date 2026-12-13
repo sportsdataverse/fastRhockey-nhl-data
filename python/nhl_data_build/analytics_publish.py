@@ -202,17 +202,45 @@ def _with_season(df: pl.DataFrame, season: int) -> pl.DataFrame:
 
 
 def build_impact(season: int, inputs: SeasonInputs, tags: set[str]) -> dict[str, pl.DataFrame]:
-    """``nhl_goalie_gsax`` / ``nhl_special_teams_value`` for one season."""
+    """The player- and unit-season impact tables for one season; an impact tag with no builder raises."""
     from sportsdataverse.nhl.nhl_gsax import nhl_goalie_gsax
+    from sportsdataverse.nhl.nhl_rapm import nhl_skater_rapm
     from sportsdataverse.nhl.nhl_special_teams import nhl_special_teams_value
+    from sportsdataverse.nhl.nhl_unit_ratings import nhl_unit_ratings
+    from sportsdataverse.nhl.nhl_war import nhl_skater_war
 
+    fns = {
+        "nhl_goalie_gsax": nhl_goalie_gsax,
+        "nhl_special_teams_value": nhl_special_teams_value,
+        "nhl_skater_rapm": nhl_skater_rapm,
+        "nhl_unit_ratings": nhl_unit_ratings,
+        "nhl_skater_war": nhl_skater_war,
+    }
+    if unknown := tags - fns.keys():
+        raise ValueError(f"no impact builder for {sorted(unknown)}")
     pbp, shifts = inputs.get("pbp", season), inputs.get("shifts", season)
-    out: dict[str, pl.DataFrame] = {}
-    if "nhl_goalie_gsax" in tags:
-        out["nhl_goalie_gsax"] = _with_season(nhl_goalie_gsax(pbp, shifts), season)
-    if "nhl_special_teams_value" in tags:
-        out["nhl_special_teams_value"] = _with_season(nhl_special_teams_value(pbp, shifts), season)
-    return out
+    return {t: _with_season(fns[t](pbp, shifts), season) for t in sorted(tags)}
+
+
+#: Each impact table's row key; a duplicate key means a join fanned out.
+IMPACT_KEYS: dict[str, tuple[str, ...]] = {
+    "nhl_skater_rapm": ("player_id",),
+    "nhl_skater_war": ("player_id",),
+    "nhl_unit_ratings": ("team", "unit_ids"),
+}
+
+
+def check_frame(df: pl.DataFrame, tag: str, season: int) -> None:
+    """Refuse a table that must not be written: an empty impact table, a NaN/inf, a duplicated key."""
+    where = f"{tag}_{season}"
+    if df.height == 0 and BY_TAG[tag].family == "impact":
+        raise ValueError(f"{where}: 0 rows (an impact table is never empty for a played season)")
+    floats = [c for c, t in df.schema.items() if t.is_float()]
+    if floats and (bad := df.select(pl.sum_horizontal((~pl.col(floats).is_finite()).sum()))).item():
+        raise ValueError(f"{where}: {bad.item()} NaN/inf cells in {floats}")
+    key = IMPACT_KEYS.get(tag)
+    if key and df.height and df.select(pl.struct(key).is_duplicated().any()).item():
+        raise ValueError(f"{where}: duplicate {key}")
 
 
 def season_games(schedule: pl.DataFrame) -> pl.DataFrame:
@@ -349,6 +377,7 @@ def build(seasons: list[int], tags: set[str], out: Path, *, inputs: SeasonInputs
             frames = BUILDERS[family](season, inputs, todo)
             for t in sorted(todo):
                 df = frames.get(t, pl.DataFrame())
+                check_frame(df, t, season)
                 write_tag_season(df, out, t, season, stamped_at=stamped_at)
                 report[t][season] = df.height
                 log(f"  {t}_{season}: {df.height} rows")
@@ -416,6 +445,7 @@ def write_manifest(out: Path, tag: str, seasons: list[int], previous: dict, *, s
         entries[str(season)] = {
             "rows": pl.scan_parquet(pq).select(pl.len()).collect().item(),
             "built_at": datetime.fromtimestamp(pq.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
+            "source": source,  # per season: a later partial upload must not relabel older seasons
             "files": {
                 p.name: publish._sha256(p).removeprefix("sha256:")
                 for f in FORMATS
