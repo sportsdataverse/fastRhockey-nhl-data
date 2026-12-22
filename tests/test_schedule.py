@@ -53,6 +53,12 @@ def _raw_parquet(game_ids: list[int], home: list[int], away: list[int]) -> bytes
     return buf.getvalue()
 
 
+def test_same_day_games_are_in_game_id_order() -> None:
+    ids = list(range(2022020001, 2022020061))
+    sched = fetch_schedule(2023, opener=lambda url: _raw_parquet(ids[::-1], [1] * 60, [0] * 60))
+    assert add_completion_flags(sched, {})["game_id"].to_list() == ids
+
+
 def test_write_schedule_refuses_one_scoreline_for_every_final(tmp_path) -> None:
     import pytest
 
