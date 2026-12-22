@@ -201,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     f"season {year}: schedule build failed ({type(exc).__name__}: {exc}) -- skipping schedule dataset"
                 )
+    if not args.families:
+        from nhl_data_build.games_index import refresh_games_index
+
+        refresh_games_index(args.out_dir)
     return 0
 
 

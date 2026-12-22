@@ -108,6 +108,33 @@ def publish_file(path: Path, release_tag: str, *, repo: str = _REPO) -> None:
     _gh(["release", "upload", release_tag, str(path), "--repo", repo, "--clobber"])
 
 
+def _publish_dataset(paths: list[Path], tag: str, *, repo: str, dry_run: bool) -> list[tuple[str, str]]:
+    """Upload one dataset's changed files, *paths* ordered parquet last; see :func:`publish_season`."""
+    if dry_run:
+        for path in paths:
+            print(f"[dry-run] {path.name} -> {repo}@{tag}")
+        return [(tag, path.name) for path in paths]
+    remote = _release_digests(tag, repo)
+    if remote is None:
+        _gh(["release", "create", tag, "--repo", repo, "--title", tag, "--notes", f"{tag} (fastRhockey-nhl-data)"])
+        remote = {}
+    pq = paths[-1] if paths[-1].suffix == ".parquet" else None
+    if pq is not None and remote.get(pq.name) == _sha256(pq) and all(p.name in remote for p in paths):
+        return []  # unchanged dataset: rds/csv are derived from this parquet
+    done: list[tuple[str, str]] = []
+    for path in paths:
+        if path is not pq and remote.get(path.name) == _sha256(path):
+            continue
+        publish_file(path, tag, repo=repo)
+        done.append((tag, path.name))
+    # stamp LAST so the timestamp describes a finished upload, and only when
+    # something actually uploaded -- a stamp on a no-op run would claim data
+    # moved when it did not
+    if done:
+        upload_release_sidecars(tag, runner=_gh, pkg_function=PKG_FUNCTION.get(tag), repo=repo)
+    return done
+
+
 def publish_season(
     out_dir: str | Path, season_year: int, *, repo: str = _REPO, dry_run: bool = False
 ) -> list[tuple[str, str]]:
@@ -131,30 +158,25 @@ def publish_season(
             for sub in ("rds", "csv", "parquet")  # parquet last
             if (p := out / key / sub / f"{prefix}_{season_year}.{sub}").exists()
         ]
-        if not paths:
-            continue
-        if dry_run:
-            for path in paths:
-                print(f"[dry-run] {path.name} -> {repo}@{tag}")
-                done.append((tag, path.name))
-            continue
-        remote = _release_digests(tag, repo)
-        if remote is None:
-            _gh(["release", "create", tag, "--repo", repo, "--title", tag, "--notes", f"{tag} (fastRhockey-nhl-data)"])
-            remote = {}
-        pq = paths[-1] if paths[-1].suffix == ".parquet" else None
-        if pq is not None and remote.get(pq.name) == _sha256(pq) and all(p.name in remote for p in paths):
-            continue  # unchanged dataset: rds/csv are derived from this parquet
-        uploaded = 0
-        for path in paths:
-            if path is not pq and remote.get(path.name) == _sha256(path):
-                continue
-            publish_file(path, tag, repo=repo)
-            uploaded += 1
-            done.append((tag, path.name))
-        # stamp LAST so the timestamp describes a finished upload, and only when
-        # something actually uploaded -- a stamp on a no-op run would claim data
-        # moved when it did not
-        if uploaded:
-            upload_release_sidecars(tag, runner=_gh, pkg_function=PKG_FUNCTION.get(tag), repo=repo)
+        if paths:
+            done += _publish_dataset(paths, tag, repo=repo, dry_run=dry_run)
+    return done
+
+
+def publish_games_index(out_dir: str | Path, *, repo: str = _REPO, dry_run: bool = False) -> list[tuple[str, str]]:
+    """Upload the all-season schedule and games index (:mod:`nhl_data_build.games_index`)
+    to ``nhl_schedules``, by the same rules as :func:`publish_season`.
+
+    A file is skipped unless all three formats are there: the compile writes them
+    together, so a lone one is a leftover, not this run's build.
+    """
+    from nhl_data_build.games_index import INDEX, MASTER
+
+    done: list[tuple[str, str]] = []
+    for name in (MASTER, INDEX):
+        paths = [Path(out_dir) / f"{name}.{ext}" for ext in ("rds", "csv", "parquet")]  # parquet last
+        if all(p.exists() for p in paths):
+            done += _publish_dataset(paths, "nhl_schedules", repo=repo, dry_run=dry_run)
+        else:
+            print(f"{name}: not built, nothing uploaded")
     return done

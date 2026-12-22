@@ -51,6 +51,10 @@ rsconnect/
 # Built rds/csv ship to the sportsdataverse-data releases, not to git.
 nhl/*/rds/
 nhl/*/csv/
+# All-season schedule + games index (nhl_data_build.games_index): derived from the
+# committed season schedules, about 1 MB on every daily commit if tracked.
+nhl/nhl_schedule_master.*
+nhl/nhl_games_in_data_repo.*
 
 # Python bytecode
 __pycache__/

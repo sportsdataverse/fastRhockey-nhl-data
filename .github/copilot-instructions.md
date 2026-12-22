@@ -96,9 +96,10 @@ Output paths under `nhl/`:
 - `nhl/game_rosters/game_rosters_{year}.{rds,parquet}`
 - `nhl/scratches/`, `nhl/three_stars/`, `nhl/linescore/`,
   `nhl/rosters/`, `nhl/schedules/`
-- `nhl/nhl_games_in_data_repo.{rds,parquet}` — index consumed by
-  `fastRhockey::nhl_schedule(include_data_flags = TRUE)`
-- `nhl/nhl_schedule_master.{rds,parquet}` — concatenated schedule
+- `nhl/nhl_games_in_data_repo.*` (index consumed by
+  `fastRhockey::nhl_schedule(include_data_flags = TRUE)`) and
+  `nhl/nhl_schedule_master.*` (concatenated schedule): built by
+  `nhl_data_build.games_index`, gitignored, published to `nhl_schedules`
 
 ## Release Tags (load-bearing)
 
