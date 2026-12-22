@@ -114,8 +114,7 @@ nhl/                                 # Committed compiled output (one folder per
   pbp/, pbp_lite/, skater_box/, goalie_box/, player_box/, team_box/,
   game_info/, game_rosters/, rosters/, schedules/, scratches/,
   three_stars/, linescore/
-  nhl_games_in_data_repo.{rds,parquet}   # Master "what we have" index used by fastRhockey
-  nhl_schedule_master.{rds,parquet}       # Concatenated schedule across all seasons
+  nhl_games_in_data_repo.*, nhl_schedule_master.*   # Built, gitignored: see the gotcha below
 hockeyR/                             # Vendored hockeyR package (for xG retraining only)
 data/                                # Cached CV results from xG retraining
 models/                              # Trained XGBoost JSON models (consumed by fastRhockey)
@@ -229,9 +228,16 @@ keep the `Start:`/`End:` integers in the subject.
   the raw push landing and the data compile starting are avoided by the
   cron offset (raw scrapes earlier, data compile at `0 9 UTC`) and by
   the `repository_dispatch` mechanism described above.
-- `nhl/nhl_games_in_data_repo.{rds,parquet}` is the index used by
+- `nhl_games_in_data_repo` on the `nhl_schedules` release is the index used by
   `fastRhockey::nhl_schedule(include_data_flags = TRUE)` to annotate
-  live schedules with "do we have this in releases yet?" Adding a new
+  live schedules with "do we have this in releases yet?". It and
+  `nhl_schedule_master` (every season's schedule) are rebuilt by
+  `nhl_data_19_publish` (`nhl_data_build.games_index`) after the seasons upload,
+  from ALL the committed `nhl/schedules/parquet/` files. It refuses a missing
+  season, a file holding another season, a repeated `game_id`, and an index that
+  lost more than 5 published games: the release keeps its last copy and the stage
+  exits 1 with `::error::NHL games index not published`. Both files are
+  gitignored. Adding a new
   dataset means adding a column to this index, and updating the
   `include_data_flags` consumer on the `fastRhockey` side to read it.
 - Releases on `sportsdataverse-data` are append-only per season — the
