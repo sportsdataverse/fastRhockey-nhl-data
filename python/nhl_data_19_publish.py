@@ -33,7 +33,12 @@ def main(argv: list[str] | None = None) -> int:
     for season in range(a.start, end + 1):
         done = publish_season(a.out_dir, season, repo=a.repo, dry_run=a.dry_run)
         print(f"{season}: {len(done)} assets uploaded")
-    done = publish_games_index(a.out_dir, repo=a.repo, dry_run=a.dry_run)
+    # after the seasons, so a refused index costs no dataset its upload; exit 1 makes the run red
+    try:
+        done = publish_games_index(a.out_dir, repo=a.repo, dry_run=a.dry_run)
+    except Exception as exc:  # noqa: BLE001
+        print(f"::error::NHL games index not published ({type(exc).__name__}: {exc})")
+        return 1
     print(f"games index: {len(done)} assets uploaded")
     return 0
 

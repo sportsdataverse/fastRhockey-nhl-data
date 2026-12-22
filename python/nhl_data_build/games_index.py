@@ -25,6 +25,8 @@ from nhl_data_build.schedule import _sanitize_utf8, _write_r_typed_parquet
 from nhl_data_build.season import RDS_CLASS
 
 FIRST_SEASON = 2010
+#: published games that may drop out of a rebuilt index (a corrected or voided id), else nothing uploads
+MAX_LOST_GAMES = 5
 MASTER = "nhl_schedule_master"
 INDEX = "nhl_games_in_data_repo"
 # fastRhockey_type of each rds, as nhl_data_creation.R labelled its uploads
@@ -51,7 +53,8 @@ def build_master(nhl_dir: str | Path) -> pl.DataFrame:
         if df["season"].unique().to_list() != [year]:
             raise ValueError(f"{path.name} holds season(s) {sorted(df['season'].unique().to_list())}, not {year}")
         frames.append(df)
-    master = pl.concat(frames)
+    # diagonal: a column added to this season's schedule is null in the older files, as in R's bind_rows
+    master = pl.concat(frames, how="diagonal")
     if dupes := master.height - master["game_id"].n_unique():
         raise ValueError(f"{dupes} game_id(s) appear in more than one row of the committed schedules")
     return master.sort("game_date", "game_id", descending=[True, False], nulls_last=True)
@@ -74,19 +77,15 @@ def write_games_index(nhl_dir: str | Path) -> dict[str, int]:
     return {name: df.height for name, df in frames.items()}
 
 
-def refresh_games_index(nhl_dir: str | Path) -> bool:
-    """:func:`write_games_index` for the end of a compile: report a failure, never raise.
+def check_against_published(index: pl.DataFrame, published_ids: set[int]) -> None:
+    """Raise when more than :data:`MAX_LOST_GAMES` published games are not in *index*.
 
-    A problem in one season's schedule must not throw away the datasets just compiled.
-    The ``::error::`` line shows on the Actions run; the files keep their last content.
+    A game with data keeps it, so the index only grows. Losing games means a stale or
+    half-compiled season schedule (its newest file missing, its flags all false).
     """
-    try:
-        rows = write_games_index(nhl_dir)
-    except Exception as exc:  # noqa: BLE001
-        print(f"::error::NHL games index not rebuilt ({type(exc).__name__}: {exc})")
-        return False
-    print(f"games index: {rows[INDEX]} of {rows[MASTER]} scheduled games have data -> {nhl_dir}")
-    return True
+    lost = published_ids - set(index["game_id"].to_list())
+    if len(lost) > MAX_LOST_GAMES:
+        raise ValueError(f"{len(lost)} games on the release are missing from the new index, e.g. {sorted(lost)[:3]}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -97,7 +96,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Rebuild the all-season schedule and games index from the committed season schedules.",
     )
     ap.add_argument("--nhl-dir", default="nhl", help="this repo's committed nhl/ data dir (read and written)")
-    return 0 if refresh_games_index(ap.parse_args(argv).nhl_dir) else 1
+    rows = write_games_index(ap.parse_args(argv).nhl_dir)
+    print(f"games index: {rows[INDEX]} of {rows[MASTER]} scheduled games have data")
+    return 0
 
 
 if __name__ == "__main__":

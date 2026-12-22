@@ -3,7 +3,9 @@ short or wrong table, and the publish step."""
 
 from __future__ import annotations
 
+import gzip
 import shutil
+import struct
 from pathlib import Path
 
 import nhl_data_19_publish
@@ -11,8 +13,8 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from nhl_data_build import games_index, publish, season
-from nhl_data_build.games_index import INDEX, MASTER, build_master, refresh_games_index, write_games_index
+from nhl_data_build import games_index, publish
+from nhl_data_build.games_index import INDEX, MASTER, build_master, write_games_index
 
 FIX = Path(__file__).parent / "fixtures" / "games_index"
 
@@ -48,17 +50,26 @@ def test_files_read_back_in_order_and_agree(nhl_dir) -> None:
     assert index["PBP"].all() and index["season"].max() == 2027
 
 
-def test_rds_reads_back_with_its_type(nhl_dir) -> None:
-    pyreadr = pytest.importorskip("pyreadr")
+def test_rds_carries_the_games_and_the_fastRhockey_stamp(nhl_dir) -> None:
     write_games_index(nhl_dir)
-    df = pyreadr.read_r(str(nhl_dir / f"{INDEX}.rds"))[None]
-    assert len(df) == 1394 + 584 and df["game_id"].is_unique
+    blob = gzip.decompress((nhl_dir / f"{INDEX}.rds").read_bytes())
+    for token in (b"fastRhockey_data", b"fastRhockey_timestamp", b"NHL games available in fastRhockey data repo"):
+        assert token in blob
+    ids = pl.read_parquet(nhl_dir / f"{INDEX}.parquet")["game_id"].to_list()
+    assert struct.pack(f">{len(ids)}i", *ids) in blob  # the whole game_id column, as R integers
+
+
+def test_a_new_schedule_column_is_null_in_older_seasons(nhl_dir) -> None:
+    path = nhl_dir / "schedules" / "parquet" / "nhl_schedule_2027.parquet"
+    t = pq.read_table(path)
+    pq.write_table(t.append_column("neutral", pa.array([True] * t.num_rows)), path)
+    got = build_master(nhl_dir).group_by("season").agg(pl.col("neutral").null_count()).sort("season")
+    assert got.rows() == [(2026, 1394), (2027, 0)]
 
 
 @pytest.mark.parametrize("problem", ["missing season", "wrong season", "duplicate game", "no files"])
-def test_a_short_or_wrong_table_is_never_written(nhl_dir, monkeypatch, capsys, problem) -> None:
-    write_games_index(nhl_dir)
-    before = (nhl_dir / f"{INDEX}.parquet").read_bytes()
+def test_a_short_or_wrong_table_is_never_uploaded(nhl_dir, monkeypatch, capsys, problem) -> None:
+    write_games_index(nhl_dir)  # a good earlier build is on disk, as on the droplet
     d = nhl_dir / "schedules" / "parquet"
     if problem == "missing season":
         monkeypatch.setattr(games_index, "FIRST_SEASON", 2025)
@@ -71,35 +82,31 @@ def test_a_short_or_wrong_table_is_never_written(nhl_dir, monkeypatch, capsys, p
         for f in d.iterdir():
             f.unlink()
 
-    with pytest.raises((FileNotFoundError, ValueError)):
-        build_master(nhl_dir)
-    assert refresh_games_index(nhl_dir) is False
-    assert "::error::NHL games index not rebuilt" in capsys.readouterr().out
-    assert (nhl_dir / f"{INDEX}.parquet").read_bytes() == before
+    calls = _gh(monkeypatch)
+    monkeypatch.setattr(publish, "publish_season", lambda *a, **k: [])
+    assert nhl_data_19_publish.main(["-s", "2027", "--out-dir", str(nhl_dir)]) == 1
+    assert "::error::NHL games index not published" in capsys.readouterr().out
+    assert calls == []
 
 
-def test_the_season_compile_rebuilds_the_index_but_a_families_run_does_not(tmp_path, monkeypatch) -> None:
-    seen: list[str] = []
-    monkeypatch.setattr(season, "build_season_from_dir", lambda *a, **k: {})
-    monkeypatch.setattr(games_index, "refresh_games_index", lambda d: seen.append(d) or True)
-    monkeypatch.setattr("nhl_data_build.schedule.build_and_write_schedule", lambda *a, **k: 0)
-    args = ["-s", "2026", "-e", "2027", "--final-dir", str(tmp_path), "--out-dir", str(tmp_path / "o")]
-    assert season.main([*args, "--families", "scoring"]) == 0
-    assert seen == []
-    assert season.main(args) == 0
-    assert seen == [str(tmp_path / "o")]  # once, after the last season
-
-
-def _gh(monkeypatch, listing: str) -> list[list[str]]:
+def _gh(monkeypatch, listing: str = "", published: Path | None = None) -> list[list[str]]:
+    """Record gh calls; the release lists *listing* and serves *published* as its index parquet."""
     calls: list[list[str]] = []
-    monkeypatch.setattr(publish, "_gh", lambda args: calls.append(args) or (listing if args[0] == "api" else ""))
+
+    def gh(args: list[str]) -> str:
+        if args[:2] == ["release", "download"]:
+            shutil.copy(published, Path(args[args.index("--dir") + 1]) / f"{INDEX}.parquet")
+        elif args[0] != "api":
+            calls.append(args)
+        return listing if args[0] == "api" else ""
+
+    monkeypatch.setattr(publish, "_gh", gh)
     monkeypatch.setattr(publish, "upload_release_sidecars", lambda tag, **k: calls.append(["stamp", tag]))
     return calls
 
 
-def test_publish_stage_uploads_both_files_parquet_last(nhl_dir, monkeypatch) -> None:
-    write_games_index(nhl_dir)
-    calls = _gh(monkeypatch, "")
+def test_publish_stage_builds_and_uploads_both_files_parquet_last(nhl_dir, monkeypatch) -> None:
+    calls = _gh(monkeypatch)
     monkeypatch.setattr(publish, "publish_season", lambda *a, **k: [])
     assert nhl_data_19_publish.main(["-s", "2027", "--out-dir", str(nhl_dir)]) == 0
     names = [Path(c[3]).name for c in calls if c[:2] == ["release", "upload"]]
@@ -108,18 +115,28 @@ def test_publish_stage_uploads_both_files_parquet_last(nhl_dir, monkeypatch) -> 
     assert calls.count(["stamp", "nhl_schedules"]) == 2
 
 
-def test_publish_skips_an_unchanged_or_unbuilt_index(nhl_dir, monkeypatch) -> None:
+def test_publish_skips_an_unchanged_index(nhl_dir, monkeypatch) -> None:
     write_games_index(nhl_dir)
     listing = "".join(
-        f"{n}.{ext}\tsha256:{publish._sha256(nhl_dir / f'{n}.{ext}').removeprefix('sha256:')}\n"
+        f"{n}.{ext}\t{publish._sha256(nhl_dir / f'{n}.{ext}')}\n"
         for n in (MASTER, INDEX)
         for ext in ("rds", "csv", "parquet")
     )
-    calls = _gh(monkeypatch, listing)
-    write_games_index(nhl_dir)  # same data, new rds timestamp
-    assert publish.publish_games_index(nhl_dir) == []
-    for f in nhl_dir.glob(f"{INDEX}.[rc]*"):  # a lone parquet is a leftover, not a build
-        f.unlink()
-    _gh(monkeypatch, "")
-    assert {n for _t, n in publish.publish_games_index(nhl_dir)} == {f"{MASTER}.{e}" for e in ("rds", "csv", "parquet")}
-    assert not [c for c in calls if c[0] != "api"]
+    calls = _gh(monkeypatch, listing, nhl_dir / f"{INDEX}.parquet")
+    assert publish.publish_games_index(nhl_dir) == []  # rebuilt: same data, new rds timestamp
+    assert calls == []
+
+
+def test_an_index_that_lost_published_games_is_refused(nhl_dir, monkeypatch) -> None:
+    listing = f"{INDEX}.parquet\tsha256:old\n"
+    # the release holds the R-written file of 2026 (its glue metadata panics polars)
+    calls = _gh(monkeypatch, listing, FIX / "r_games_in_data_repo_2026.parquet")
+    path = nhl_dir / "schedules" / "parquet" / "nhl_schedule_2026.parquet"
+    good = pq.read_table(path)
+    i = good.schema.get_field_index("PBP")
+    pq.write_table(good.set_column(i, "PBP", pa.array([False] * 6 + [True] * (good.num_rows - 6))), path)
+    with pytest.raises(ValueError, match="6 games on the release are missing"):
+        publish.publish_games_index(nhl_dir)
+    assert calls == []
+    pq.write_table(good.set_column(i, "PBP", pa.array([False] * 5 + [True] * (good.num_rows - 5))), path)
+    assert len(publish.publish_games_index(nhl_dir)) == 6

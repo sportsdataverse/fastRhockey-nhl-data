@@ -232,11 +232,12 @@ keep the `Start:`/`End:` integers in the subject.
   `fastRhockey::nhl_schedule(include_data_flags = TRUE)` to annotate
   live schedules with "do we have this in releases yet?". It and
   `nhl_schedule_master` (every season's schedule) are rebuilt by
-  `nhl_data_build.games_index` at the end of each season compile, from ALL the
-  committed `nhl/schedules/parquet/` files, and uploaded by `nhl_data_19_publish`.
-  The build refuses a missing season, a file holding another season and a
-  repeated `game_id`: it prints `::error::NHL games index not rebuilt` and the
-  release keeps its last copy. Both files are gitignored. Adding a new
+  `nhl_data_19_publish` (`nhl_data_build.games_index`) after the seasons upload,
+  from ALL the committed `nhl/schedules/parquet/` files. It refuses a missing
+  season, a file holding another season, a repeated `game_id`, and an index that
+  lost more than 5 published games: the release keeps its last copy and the stage
+  exits 1 with `::error::NHL games index not published`. Both files are
+  gitignored. Adding a new
   dataset means adding a column to this index, and updating the
   `include_data_flags` consumer on the `fastRhockey` side to read it.
 - Releases on `sportsdataverse-data` are append-only per season — the

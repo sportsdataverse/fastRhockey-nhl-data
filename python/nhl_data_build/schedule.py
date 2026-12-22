@@ -223,9 +223,7 @@ def main(argv: list[str] | None = None) -> int:
     for year in range(args.start, (args.end or args.start) + 1):
         n = rebuild_schedule(args.nhl_dir, year)
         print(f"season {year}: schedule ({n} games) -> {args.nhl_dir}/schedules")
-    from nhl_data_build.games_index import refresh_games_index
-
-    return 0 if refresh_games_index(args.nhl_dir) else 1
+    return 0
 
 
 def write_schedule(df: pl.DataFrame, out_dir: str | Path, season_year: int) -> int:

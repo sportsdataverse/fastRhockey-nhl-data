@@ -11,8 +11,11 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
+import polars as pl
+import pyarrow.parquet as pq
 from sportsdataverse.release import upload_release_sidecars
 
 from nhl_data_build.config import DATASETS
@@ -118,12 +121,12 @@ def _publish_dataset(paths: list[Path], tag: str, *, repo: str, dry_run: bool) -
     if remote is None:
         _gh(["release", "create", tag, "--repo", repo, "--title", tag, "--notes", f"{tag} (fastRhockey-nhl-data)"])
         remote = {}
-    pq = paths[-1] if paths[-1].suffix == ".parquet" else None
-    if pq is not None and remote.get(pq.name) == _sha256(pq) and all(p.name in remote for p in paths):
+    parquet = paths[-1] if paths[-1].suffix == ".parquet" else None
+    if parquet is not None and remote.get(parquet.name) == _sha256(parquet) and all(p.name in remote for p in paths):
         return []  # unchanged dataset: rds/csv are derived from this parquet
     done: list[tuple[str, str]] = []
     for path in paths:
-        if path is not pq and remote.get(path.name) == _sha256(path):
+        if path is not parquet and remote.get(path.name) == _sha256(path):
             continue
         publish_file(path, tag, repo=repo)
         done.append((tag, path.name))
@@ -163,20 +166,31 @@ def publish_season(
     return done
 
 
+def _published_game_ids(name: str, repo: str) -> set[int]:
+    """``game_id`` of *name*'s parquet on ``nhl_schedules``; empty when it was never published."""
+    if f"{name}.parquet" not in (_release_digests("nhl_schedules", repo) or {}):
+        return set()
+    with tempfile.TemporaryDirectory() as tmp:
+        _gh(["release", "download", "nhl_schedules", "--repo", repo, "--pattern", f"{name}.parquet", "--dir", tmp])
+        # pyarrow: polars panics on the glue metadata of an R-written copy
+        return set(pq.read_table(Path(tmp) / f"{name}.parquet", columns=["game_id"])["game_id"].to_pylist())
+
+
 def publish_games_index(out_dir: str | Path, *, repo: str = _REPO, dry_run: bool = False) -> list[tuple[str, str]]:
-    """Upload the all-season schedule and games index (:mod:`nhl_data_build.games_index`)
-    to ``nhl_schedules``, by the same rules as :func:`publish_season`.
+    """Rebuild the all-season schedule and games index (:mod:`nhl_data_build.games_index`) and
+    upload them to ``nhl_schedules``, by the same rules as :func:`publish_season`.
 
-    A file is skipped unless all three formats are there: the compile writes them
-    together, so a lone one is a leftover, not this run's build.
+    Built here, not in the compile, so only a complete build of this run is ever uploaded.
+    Raises, with nothing uploaded, when the build is refused or would drop published games.
     """
-    from nhl_data_build.games_index import INDEX, MASTER
+    from nhl_data_build.games_index import INDEX, MASTER, check_against_published, write_games_index
 
+    out = Path(out_dir)
+    write_games_index(out)
+    if not dry_run:
+        check_against_published(pl.read_parquet(out / f"{INDEX}.parquet"), _published_game_ids(INDEX, repo))
     done: list[tuple[str, str]] = []
     for name in (MASTER, INDEX):
-        paths = [Path(out_dir) / f"{name}.{ext}" for ext in ("rds", "csv", "parquet")]  # parquet last
-        if all(p.exists() for p in paths):
-            done += _publish_dataset(paths, "nhl_schedules", repo=repo, dry_run=dry_run)
-        else:
-            print(f"{name}: not built, nothing uploaded")
+        paths = [out / f"{name}.{ext}" for ext in ("rds", "csv", "parquet")]  # parquet last
+        done += _publish_dataset(paths, "nhl_schedules", repo=repo, dry_run=dry_run)
     return done
