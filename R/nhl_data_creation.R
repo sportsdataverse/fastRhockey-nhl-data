@@ -26,6 +26,8 @@ suppressPackageStartupMessages(library(arrow))
 suppressPackageStartupMessages(library(optparse))
 suppressPackageStartupMessages(library(cli))
 
+source("R/nhl_in_game_wp.R") # run from the repo root, as the output paths below assume
+
 cli::cli_alert_info("=== NHL Data Creation started ===")
 
 option_list <- list(
@@ -570,6 +572,11 @@ invisible(purrr::map(years_vec, function(season_year) {
     )
   })
   names(compiled) <- all_keys
+
+  # In-game WP columns, before the save loop so nhl_pbp_full and nhl_pbp_lite both carry them
+  if (!is.null(compiled[["pbp"]]) && nrow(compiled[["pbp"]]) > 0 && in_game_wp_enabled()) {
+    compiled[["pbp"]] <- add_in_game_wp(compiled[["pbp"]])
+  }
 
 
   # ──────────────────────────────────────────────────────────────────────

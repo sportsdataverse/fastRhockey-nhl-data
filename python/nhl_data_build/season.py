@@ -128,8 +128,8 @@ def write_datasets(
 
 
 def in_game_wp_enabled() -> bool:
-    """``NHL_PBP_IN_GAME_WP=1`` appends the in-game WP columns to the pbp compile (default: off)."""
-    return os.environ.get("NHL_PBP_IN_GAME_WP", "0") == "1"
+    """The in-game WP columns are part of the pbp compile; ``NHL_PBP_IN_GAME_WP=0`` leaves them out."""
+    return os.environ.get("NHL_PBP_IN_GAME_WP", "1") != "0"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -173,9 +173,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"season {year}: handedness on {cov['matched']:,}/{cov['rows']:,} roster rows ({cov['pct']}%)")
         # In-game WP columns (sdv-py nhl_in_game_win_prob), appended after every existing column;
         # nhl_pbp_lite is derived from this frame in write_datasets, so it carries them too.
-        # OFF until the combined nhl_pbp_full rebuild (ClaudeCowork notes/2026-11-30-nhl-pbp-full-rebuild.md)
-        # turns it on: a daily run must not republish one season with WP ahead of the refit model and
-        # the other seventeen. Flip the default to on in the commit that follows the rebuild.
+        # On since the 2010-2027 rebuild (NM-0103) gave every published season the two columns.
         if "pbp" in season and in_game_wp_enabled():
             from nhl_data_build.in_game_wp import add_in_game_wp
 

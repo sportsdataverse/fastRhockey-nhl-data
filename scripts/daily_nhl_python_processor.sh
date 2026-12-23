@@ -139,19 +139,23 @@ for i in $(seq "${START_YEAR}" "${END_YEAR}"); do
         # per-family stages share this exact code path (season.main
         # --families) and exist for targeted rebuilds.
         ( cd python && "${PYBIN}" -m nhl_data_build.season                 -s "$i" -e "$i" --final-dir "${FINAL_DIR}" --out-dir "${OUT_DIR}" )
-        echo "COMPILE_RC=$?" > "/tmp/_nhl_compile_rc_${i}"
+        COMPILE_RC=$?
+        echo "COMPILE_RC=${COMPILE_RC}" > "/tmp/_nhl_compile_rc_${i}"
 
-        # Pregame snapshots: reads the rosters + schedule the compile above just wrote, so it
-        # runs second. A season with no captures (every one before 2027) writes nothing; a played
-        # game date of the last 3 days with no capture file fails it (pregame.missing_capture_dates).
-        ( cd python && "${PYBIN}" -m nhl_data_build.pregame -s "$i" --pregame-dir "${PREGAME_DIR}" --out-dir "${OUT_DIR}" )
-        echo "PREGAME_RC=$?" > "/tmp/_nhl_pregame_rc_${i}"
+        # A failed compile leaves an earlier run's files in OUT_DIR. Reading or uploading those could put
+        # stale data over newer release files, so the season stops here, as the workflow's steps do.
+        if [ "${COMPILE_RC}" = "0" ]; then
+            # Pregame snapshots: reads the rosters + schedule the compile above just wrote, so it
+            # runs second. A season with no captures (every one before 2027) writes nothing; a played
+            # game date of the last 3 days with no capture file fails it (pregame.missing_capture_dates).
+            ( cd python && "${PYBIN}" -m nhl_data_build.pregame -s "$i" --pregame-dir "${PREGAME_DIR}" --out-dir "${OUT_DIR}" )
+            echo "PREGAME_RC=$?" > "/tmp/_nhl_pregame_rc_${i}"
 
-        # Publish only what compiled. Uploading is idempotent (--clobber), so a
-        # partial season still ships the datasets that built.
-        # Stage 19 since ed360e4 renumbered it; nhl_data_03_publish no longer exists.
-        ( cd python && "${PYBIN}" -m nhl_data_19_publish -s "${i}" --out-dir "${OUT_DIR}" )
-        echo "PUBLISH_RC=$?" > "/tmp/_nhl_publish_rc_${i}"
+            # Runs even when pregame failed: the other datasets still ship. Unchanged files are skipped.
+            # Stage 19 since ed360e4 renumbered it; nhl_data_03_publish no longer exists.
+            ( cd python && "${PYBIN}" -m nhl_data_19_publish -s "${i}" --out-dir "${OUT_DIR}" )
+            echo "PUBLISH_RC=$?" > "/tmp/_nhl_publish_rc_${i}"
+        fi
 
         sdv_commit_push "NHL Data Updated (Start: $i End: $i)" nhl || PUSH_RC=1
     } 2>&1 | tee "$TMPLOG"

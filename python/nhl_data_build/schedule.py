@@ -127,7 +127,9 @@ def add_completion_flags(sched: pl.DataFrame, season: dict[str, pl.DataFrame]) -
             ids = {int(v) for v in df["game_id"].unique().to_list() if v is not None}
         col_name = _FLAG_COLUMN_NAME.get(key, key)
         exprs.append(pl.col("game_id").is_in(sorted(ids)).alias(col_name))
-    return sched.with_columns(exprs).unique().sort("game_date", descending=True)
+    # unique() keeps no order, so same-day games need the id: without it a rebuild with unchanged
+    # data shuffles them, and the changed file hash uploads the schedule again.
+    return sched.with_columns(exprs).unique().sort("game_date", "game_id", descending=[True, False])
 
 
 def _write_r_typed_parquet(df: pl.DataFrame, path: Path) -> None:

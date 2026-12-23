@@ -109,10 +109,10 @@ def test_empty_season_gets_typed_null_columns():
     assert out.height == 0 and out.schema["away_win_prob"] == pl.Float64
 
 
-def test_the_compile_adds_wp_only_when_switched_on(monkeypatch):
+def test_the_compile_adds_wp_unless_switched_off(monkeypatch):
     from nhl_data_build.season import in_game_wp_enabled
 
     monkeypatch.delenv("NHL_PBP_IN_GAME_WP", raising=False)
-    assert not in_game_wp_enabled()  # a daily run must not republish one season with WP ahead of the rebuild
-    monkeypatch.setenv("NHL_PBP_IN_GAME_WP", "1")
-    assert in_game_wp_enabled()
+    assert in_game_wp_enabled()  # a daily run must not republish the current season without the columns
+    monkeypatch.setenv("NHL_PBP_IN_GAME_WP", "0")
+    assert not in_game_wp_enabled()
