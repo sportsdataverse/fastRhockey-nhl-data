@@ -10,6 +10,6 @@ Traceback (most recent call last):
   File "/mnt/sdv_repos/fastRhockey-nhl-data/python/nhl_data_build/pregame.py", line 322, in main
     raise RuntimeError(f"[pregame] {a.season}: no capture file for played game dates {gaps}")
 RuntimeError: [pregame] 2027: no capture file for played game dates ['2026-12-20']
-2027: 57 assets uploaded
-games index: 6 assets uploaded
-pushed: NHL Data Updated (Start: 2027 End: 2027) (attempt 1)
+2027: 0 assets uploaded
+games index: 0 assets uploaded
+nothing to commit for: NHL Data Updated (Start: 2027 End: 2027)
