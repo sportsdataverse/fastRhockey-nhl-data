@@ -8,4 +8,4 @@ Real strings for `tests/test_mojibake_r_parity.py`, read on 2026-12-22 from the 
 - Distinct strings with a non-ASCII character: 4,479.
 - `broken`: all 405 that the repair changes (double-encoded shiftcharts names and lists of them). Two hold a
   correct and a broken name in the same cell.
-- `correct`: 150 of the other 4,074, chosen at random, plus any needed to hold every accented letter seen.
+- `correct`: 150 of the other 4,074, chosen at random, plus 10 more so that every accented letter seen is present.
