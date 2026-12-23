@@ -1,6 +1,7 @@
 """Undo double-encoded text in compiled string columns — port of fastRhockey ``.fix_mojibake``.
 
-Canonical R source: fastRhockey ``R/nhl_game_shifts.R`` (``.fix_mojibake``, #118). The NHL
+Canonical R source: fastRhockey ``R/nhl_game_shifts.R`` (``.fix_mojibake``, #118); this repo's R build applies
+it through ``R/nhl_text_repair.R``, held to this module by ``tests/test_mojibake_r_parity.py``. The NHL
 shiftcharts endpoint serves some names double-encoded (UTF-8 read as latin-1 / cp1252 and
 encoded again): ``Montréal Canadiens`` arrives as ``MontrÃ©al Canadiens`` and ``Slafkovský``
 as ``SlafkovskÃ½``. fastRhockey repairs them at fetch time since 2026-11-30, but the raw finals
