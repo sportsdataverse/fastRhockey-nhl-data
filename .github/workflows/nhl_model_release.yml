@@ -1,0 +1,81 @@
+# Shot-model release -- upload the COMMITTED models/ to sportsdataverse-data's nhl_xg_models release
+# (python/nhl_data_build/xg_publish.py).
+#
+# DISPATCH-ONLY. It never trains: a retrain is promoted by a merged PR, and this sends what main holds.
+# `xg_v2` adds the second-generation shot model beside the first, under its own manifest (xg_v2_meta.json);
+# the first-generation files, which CRAN fastRhockey and every default scorer read, are untouched by it.
+# The publisher skips a file already up with the same digest, sends the manifest last, and checks every
+# digest after the upload.
+#
+# Credential scoping: SDV_GH_TOKEN, the cross-repo publish PAT, is set only on the upload step.
+
+name: NHL Model Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Which set: xg_v2 (second shot model), xg (first shot model) or constants'
+        required: true
+        type: choice
+        options: ['xg_v2', 'xg', 'constants']
+        default: 'xg_v2'
+      upload:
+        description: 'Upload to the release (unticked = build and print the manifest)'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: nhl-model-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Refuse an upload off main
+        if: ${{ inputs.upload && github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::upload only what is merged: run this from main"
+          exit 1
+
+      - name: Checkout (code and models)
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            python
+            models
+            pyproject.toml
+            uv.lock
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: astral-sh/setup-uv@v8.1.0
+
+      - name: Install
+        run: uv sync --frozen
+
+      - name: Build
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          cd python
+          uv run --no-sync python -m nhl_data_build.xg_publish --only "${ONLY}"
+
+      - name: Upload (manifest last, digests checked)
+        if: ${{ inputs.upload }}
+        env:
+          ONLY: ${{ inputs.only }}
+          GH_TOKEN: ${{ secrets.SDV_GH_TOKEN }}
+        run: |
+          cd python
+          uv run --no-sync python -m nhl_data_build.xg_publish --only "${ONLY}" --upload
