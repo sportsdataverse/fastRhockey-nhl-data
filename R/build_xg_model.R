@@ -291,12 +291,12 @@ model_feats_5v5 <- c(
 pbp_shots_5v5 <- pbp_all %>%
     # filter out shootouts
     filter(period_type != "SHOOTOUT") %>%
-    # 5v5 only: every scorer routes only strength_state == "5v5" shots to this booster
-    filter(strength_state == "5v5") %>%
     # remove penalty shots
     filter(secondary_type != "Penalty Shot" | is.na(secondary_type)) %>%
-    # add model feature variables
-    group_by(game_id) %>%
+    # line changes are not events; the scorers drop them before taking the lags
+    filter(event_type != "CHANGE") %>%
+    # add model feature variables (lags never cross a period, as in the scorers)
+    group_by(game_id, period) %>%
     mutate(
         last_event_type = lag(event_type),
         last_event_team = lag(event_team),
@@ -319,6 +319,9 @@ pbp_shots_5v5 <- pbp_all %>%
     ungroup() %>%
     # filter to only unblocked shots (no BLOCKED_SHOT)
     filter(event_type %in% fenwick) %>%
+    # 5v5 only: every scorer routes only strength_state == "5v5" shots to this booster.
+    # Filtered after the lags, so the last event is the real one, whatever its strength.
+    filter(strength_state == "5v5") %>%
     # get rid of oddball last_events (e.g., EARLY_INTERMISSION_START)
     filter(
         last_event_type %in%
@@ -389,7 +392,7 @@ pbp_shots_5v5 <- pbp_all %>%
         cross_ice_event = ifelse(
             # indicates goalie had to move from one post to the other
             last_event_zone == "OZ" &
-                ((lag(y) > 3 & y < -3) | (lag(y) < -3 & y > 3)) &
+                ((last_y > 3 & y < -3) | (last_y < -3 & y > 3)) &
                 time_since_last <= 2,
             1,
             0
@@ -678,14 +681,14 @@ st_strengths <- c(
 )
 
 pbp_shots_st <- pbp_all %>%
-    # filter to valid non-5v5 strength states
-    filter(strength_state %in% st_strengths) %>%
     # filter out shootouts and OT shootout periods
     filter(period_type != "SHOOTOUT") %>%
     # remove penalty shots
     filter(secondary_type != "Penalty Shot" | is.na(secondary_type)) %>%
-    # add model feature variables
-    group_by(game_id) %>%
+    # line changes are not events; the scorers drop them before taking the lags
+    filter(event_type != "CHANGE") %>%
+    # add model feature variables (lags never cross a period, as in the scorers)
+    group_by(game_id, period) %>%
     mutate(
         last_event_type = lag(event_type),
         last_event_team = lag(event_team),
@@ -708,6 +711,8 @@ pbp_shots_st <- pbp_all %>%
     ungroup() %>%
     # filter to only unblocked shots (no BLOCKED_SHOT)
     filter(event_type %in% fenwick) %>%
+    # valid non-5v5 strength states, filtered after the lags (as for 5v5)
+    filter(strength_state %in% st_strengths) %>%
     # valid last_event_type
     filter(
         last_event_type %in%
@@ -785,7 +790,7 @@ pbp_shots_st <- pbp_all %>%
         ),
         cross_ice_event = ifelse(
             last_event_zone == "OZ" &
-                ((lag(y) > 3 & y < -3) | (lag(y) < -3 & y > 3)) &
+                ((last_y > 3 & y < -3) | (last_y < -3 & y > 3)) &
                 time_since_last <= 2,
             1,
             0

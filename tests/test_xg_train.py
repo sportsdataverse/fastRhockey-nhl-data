@@ -12,7 +12,9 @@ import json
 from pathlib import Path
 
 import polars as pl
+import pytest
 from nhl_data_build.xg_train import prepare_training_frame
+from polars.testing import assert_frame_equal
 
 FIX = Path(__file__).parent / "fixtures"
 GID = 2024020001
@@ -67,3 +69,35 @@ def test_load_pbp_reads_only_training_columns_without_changing_the_frames(tmp_pa
     for variant in ("5v5", "st"):
         assert prepare_training_frame(narrow, variant=variant).equals(prepare_training_frame(full, variant=variant))
     assert penalty_shot_xg(narrow) == penalty_shot_xg(full)
+
+
+def _rebuilt() -> pl.DataFrame:
+    """The fixture game with ``game_id`` on its CHANGE rows, as published since 2026-12-23."""
+    pbp = _pbp()
+    changes = pbp.filter(pl.col("event_type") == "CHANGE")
+    assert changes.height > 0 and changes["game_id"].null_count() == changes.height, "fixture shape changed"
+    return pbp.with_columns(pl.col("game_id").fill_null(GID))
+
+
+@pytest.mark.parametrize("variant", ["5v5", "st"])
+def test_frame_does_not_depend_on_game_id_being_on_change_rows(variant) -> None:
+    """The 2026-12-23 rebuild filled ``game_id`` on line changes. A lag that keeps them reads
+    CHANGE as the last event and drops the shot, so the frame must be the same either way."""
+    assert prepare_training_frame(_rebuilt(), variant=variant).equals(prepare_training_frame(_pbp(), variant=variant))
+
+
+@pytest.mark.parametrize("variant", ["5v5", "st"])
+def test_training_rows_and_features_are_the_scorers(variant) -> None:
+    """A booster must be fit on the rows and values it is served: the training frame equals the
+    sportsdataverse-py scorer's features for the same shots, lags included."""
+    from sportsdataverse.nhl.nhl_xg import prepare_xg_features
+
+    train = prepare_training_frame(_rebuilt(), variant=variant)
+    feats = [c for c in train.columns if c not in ("game_id", "goal")]
+    is_5v5 = pl.col("strength_state") == "5v5"
+    served = prepare_xg_features(_rebuilt()).filter(is_5v5 if variant == "5v5" else ~is_5v5)
+    served = served.with_columns(goal=(pl.col("event_type") == "GOAL").cast(pl.Int64))
+    # The scorer fills a null feature with 0, the trainer drops the row.
+    served = served.select(*feats, "goal").cast(pl.Float64).drop_nulls()
+    assert train.height > 0
+    assert_frame_equal(train.select(*feats, "goal").cast(pl.Float64), served)
