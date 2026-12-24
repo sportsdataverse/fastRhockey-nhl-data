@@ -12,8 +12,13 @@ plus the ``timestamp``/``package_function`` sidecars, stamped only when somethin
 
 Families (``--only``):
 
-* ``impact`` -- ``nhl_goalie_gsax`` and ``nhl_special_teams_value``, one row per player-season,
-  from the season's ``load_nhl_pbp_full`` + ``load_nhl_shifts`` frames.
+* ``impact`` -- goaltending, special teams, RAPM, line ratings and WAR, one row per player- (or
+  unit-) season, from the season's ``load_nhl_pbp_full`` + ``load_nhl_shifts`` frames. The shots are
+  scored once and the stints built once, then shared, and one 5v5 RAPM feeds the ratings, the lines
+  and WAR. A season's regular season and playoffs count together. ``--xg-model`` names the shot
+  model: ``v1`` (the default, the ``nhl_xg_models`` release's boosters, today's ``xg``) or ``v2``
+  (``nhl_shot_quality``, read from this repo's committed ``models/`` unless ``--model-dir`` says
+  otherwise).
 * ``pregame`` -- the as-of tables. For every game date ``d`` of the season:
   ``nhl_team_ratings(season, as_of_date=d)`` (games strictly before ``d``) is that date's rating
   snapshot; ``nhl_predict_games`` prices the games on ``d`` from that snapshot alone;
@@ -22,11 +27,9 @@ Families (``--only``):
   distributions are ``nhl_score_distribution`` / ``nhl_total_goals_distribution`` over those
   predictions. A season's first game date has no snapshot, so its games get no pregame rows.
 
-Held and blocked analytics are registered so ``--list`` shows them, and are never built or uploaded:
+Blocked analytics are registered so ``--list`` shows them, and are never built or uploaded:
 the microstat tables need an api-web pbp source sdv-py does not expose yet; EDGE needs a public
-``detail_frames`` builder. The shift-dependent
-tables skip 2025-2027, whose ``nhl_shifts`` carry the NHL API's mojibake team name until the
-ingestion repair republishes them.
+``detail_frames`` builder.
 
 Usage::
 
@@ -60,9 +63,10 @@ from nhl_data_build.season import RDS_CLASS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIRST_SEASON = 2010
-#: nhl_shifts 2025-2027 spell Montreal as mojibake (the NHL API serves it); the ingestion repair
-#: republishes them. Until then every output built from the shifts table is not publishable.
-SHIFT_MOJIBAKE_SEASONS = frozenset({2025, 2026, 2027})
+#: Where ``--xg-model v2`` reads its boosters: the committed files, so a table never depends on
+#: whether (or which) v2 files are on the ``nhl_xg_models`` release.
+MODEL_DIR = REPO_ROOT / "models"
+XG_MODELS = ("v1", "v2")
 FORMATS = ("rds", "csv", "parquet")  # parquet last: a matching parquet means its siblings finished
 #: Model tags with no loader name their producer (the pwhl_xg_pbp / ncaa_*_rapm convention); each
 #: switches to ``fastRhockey::load_{tag}()`` when that loader merges.
@@ -80,16 +84,15 @@ class Analytic:
     function: str
     grain: str
     first_season: int = FIRST_SEASON
-    shift_dependent: bool = False
     blocked: str | None = None
 
 
 ANALYTICS: tuple[Analytic, ...] = (
     Analytic("nhl_goalie_gsax", "impact", "nhl_goalie_gsax", "goalie-season"),
-    Analytic("nhl_special_teams_value", "impact", "nhl_special_teams_value", "skater-season", shift_dependent=True),
-    Analytic("nhl_skater_rapm", "impact", "nhl_skater_rapm", "skater-season", shift_dependent=True),
-    Analytic("nhl_unit_ratings", "impact", "nhl_unit_ratings", "unit-season", shift_dependent=True),
-    Analytic("nhl_skater_war", "impact", "nhl_skater_war", "skater-season", shift_dependent=True),
+    Analytic("nhl_special_teams_value", "impact", "nhl_special_teams_value", "skater-season"),
+    Analytic("nhl_skater_rapm", "impact", "nhl_skater_rapm", "skater-season"),
+    Analytic("nhl_unit_ratings", "impact", "nhl_unit_ratings", "unit-season"),
+    Analytic("nhl_skater_war", "impact", "nhl_skater_war", "skater-season"),
     Analytic("nhl_expected_assists", "microstat", "nhl_expected_assists", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_faceoff_value", "microstat", "nhl_faceoff_value", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_penalty_value", "microstat", "nhl_penalty_value", "player-season", blocked=_WEB_PBP_BLOCK),
@@ -103,22 +106,10 @@ ANALYTICS: tuple[Analytic, ...] = (
         blocked=_EDGE_BLOCK,
     ),
     Analytic("nhl_team_ratings", "pregame", "nhl_team_ratings", "team x game date (as-of)"),
-    Analytic(
-        "nhl_game_predictions",
-        "pregame",
-        "nhl_predict_games",
-        "game (pregame)",
-        blocked="held: nhl_predict_games returns home_win_prob NaN (not null) for a team with no prior game; waits for the sdv-py fix",
-    ),
+    Analytic("nhl_game_predictions", "pregame", "nhl_predict_games", "game (pregame)"),
     Analytic("nhl_score_distribution", "pregame", "nhl_score_distribution", "game x final score (top 10)"),
     Analytic("nhl_total_goals_distribution", "pregame", "nhl_total_goals_distribution", "game x total goals"),
-    Analytic(
-        "nhl_player_props",
-        "pregame",
-        "nhl_player_props",
-        "player x game x stat (pregame)",
-        blocked="held: nhl_player_props carries season as 20232024, not the end year; waits for the sdv-py fix",
-    ),
+    Analytic("nhl_player_props", "pregame", "nhl_player_props", "player x game x stat (pregame)"),
 )
 BY_TAG = {a.tag: a for a in ANALYTICS}
 FAMILIES = ("impact", "pregame")
@@ -130,8 +121,6 @@ def hold_reason(a: Analytic, season: int) -> str | None:
         return a.blocked
     if season < a.first_season:
         return f"{a.tag} starts in {a.first_season}"
-    if a.shift_dependent and season in SHIFT_MOJIBAKE_SEASONS:
-        return f"held: {season} nhl_shifts carry the mojibake Montreal name until the ingestion repair republishes"
     return None
 
 
@@ -149,6 +138,7 @@ class SeasonInputs:
             "shifts": nhl_loaders.load_nhl_shifts,
             "schedule": nhl_loaders.load_nhl_schedules,
             "skater_box": nhl_loaders.load_nhl_skater_boxscores,
+            "rosters": nhl_loaders.load_nhl_rosters,
         }
         self._memo: dict[tuple[str, int], pl.DataFrame] = {}
 
@@ -205,25 +195,77 @@ def _with_season(df: pl.DataFrame, season: int) -> pl.DataFrame:
     return df.select(pl.lit(season, dtype=pl.Int64).alias("season"), pl.all())
 
 
-def build_impact(season: int, inputs: SeasonInputs, tags: set[str]) -> dict[str, pl.DataFrame]:
-    """The player- and unit-season impact tables for one season; an impact tag with no builder raises."""
+def shot_model_files(xg_model: str, model_dir: Path | None = None) -> tuple[Path, str]:
+    """The shot model's directory and its label, ``"v2 2026-12-24"``: the version its own manifest names.
+
+    Every season of a build scores from this directory. Without one, sdv-py asks the release again for
+    each season, so a release that changed during a long build would mix two models under one label.
+    """
+    from sportsdataverse.nhl.nhl_xg import ensure_xg_models
+
+    if xg_model == "v2":
+        files = model_dir or MODEL_DIR
+        meta = files / "xg_v2_meta.json"
+    else:
+        files = ensure_xg_models(model_dir)
+        meta = files / "xg_model_meta.json"
+    version = json.loads(meta.read_text(encoding="utf-8")).get("version")
+    if not version:  # the committed v1 file has none: only the released manifest names its version
+        raise ValueError(f"{meta} names no version, so the build could not say which model scored it")
+    return files, f"{xg_model} {version}"
+
+
+def build_impact(
+    season: int, inputs: SeasonInputs, tags: set[str], *, xg_model: str = "v1", model_dir: Path | None = None
+) -> dict[str, pl.DataFrame]:
+    """The player- and unit-season impact tables for one season; an impact tag with no builder raises.
+
+    Every table reads the same scored shots, the same stints and the same constants set, so the
+    tables of one build can be compared: ``xg_model`` picks all three.
+    """
+    from sportsdataverse.nhl._impact_xg import score_shots
     from sportsdataverse.nhl.nhl_gsax import nhl_goalie_gsax
-    from sportsdataverse.nhl.nhl_rapm import nhl_skater_rapm
+    from sportsdataverse.nhl.nhl_rapm import build_stints, nhl_skater_rapm
     from sportsdataverse.nhl.nhl_special_teams import nhl_special_teams_value
     from sportsdataverse.nhl.nhl_unit_ratings import nhl_unit_ratings
     from sportsdataverse.nhl.nhl_war import nhl_skater_war
 
-    fns = {
-        "nhl_goalie_gsax": nhl_goalie_gsax,
-        "nhl_special_teams_value": nhl_special_teams_value,
-        "nhl_skater_rapm": nhl_skater_rapm,
-        "nhl_unit_ratings": nhl_unit_ratings,
-        "nhl_skater_war": nhl_skater_war,
-    }
-    if unknown := tags - fns.keys():
+    if unknown := tags - IMPACT_KEYS.keys():
         raise ValueError(f"no impact builder for {sorted(unknown)}")
-    pbp, shifts = inputs.get("pbp", season), inputs.get("shifts", season)
-    return {t: _with_season(fns[t](pbp, shifts), season) for t in sorted(tags)}
+    shifts = inputs.get("shifts", season)
+    scored = score_shots(
+        inputs.get("pbp", season),
+        xg_scored=False,
+        xg_model=xg_model,
+        players=inputs.get("rosters", season) if xg_model == "v2" else None,  # shooter position and hand
+        model_dir=model_dir or (MODEL_DIR if xg_model == "v2" else None),
+        league="nhl",
+    )
+    shared: dict = {"xg_scored": True, "xg_model": xg_model}
+    out: dict[str, pl.DataFrame] = {}
+    if "nhl_goalie_gsax" in tags:
+        out["nhl_goalie_gsax"] = nhl_goalie_gsax(scored, shifts, **shared)
+    if tags - {"nhl_goalie_gsax"}:
+        shared["_stints"] = build_stints(shifts, scored)
+    if tags & RAPM_DERIVED:
+        # one 5v5 fit for all three: a rating over every strength would credit power-play ice time
+        rapm = nhl_skater_rapm(scored, shifts, strength_states=["5v5"], **shared)
+        if "nhl_skater_rapm" in tags:
+            out["nhl_skater_rapm"] = rapm
+        if "nhl_unit_ratings" in tags:
+            players = inputs.get("rosters", season)  # who is a forward, and the names
+            units = [
+                nhl_unit_ratings(scored, shifts, unit_type=t, players=players, _rapm=rapm, **shared).with_columns(
+                    unit_type=pl.lit(t)
+                )
+                for t in ("forward_line", "defense_pair")
+            ]
+            out["nhl_unit_ratings"] = pl.concat(units).select("unit_type", pl.exclude("unit_type"))
+        if "nhl_skater_war" in tags:
+            out["nhl_skater_war"] = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
+    if "nhl_special_teams_value" in tags:
+        out["nhl_special_teams_value"] = nhl_special_teams_value(scored, shifts, **shared)
+    return {t: _with_season(df, season) for t, df in sorted(out.items())}
 
 
 #: Each impact table's row key; a duplicate key means a join fanned out.
@@ -252,9 +294,9 @@ def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
 
 
 #: Row floors for a completed season, 40% of the 2024 build (gsax 98, special teams 923, RAPM 1,008,
-#: WAR 1,010, units 18,613; acc0233-nhl-an4 on 2026-12-13). Units fall faster than games: 2013's
-#: 48-game, 30-team season, estimated from the 2024 frame as units over 20*82/48 min x 30/32, is
-#: ~11,200 (56 games: ~12,900), so 7,400 holds. The skater tables keep every skater with ice time
+#: WAR 1,010; acc0233-nhl-an4 on 2026-12-13; units 2,080, 1,277 forward lines and 803 pairs with 20
+#: minutes together at 5v5, 2026-12-24). The short seasons hold too: 1,344 units in the 48 games of
+#: 2013 and 1,604 in the 56 of 2021. The skater tables keep every skater with ice time
 #: (~900 even in 2013). Pregame tables are per game and keep only the 0-row allowance. A floor
 #: raised later also blocks re-uploading an older season that sits under it.
 MIN_ROWS: dict[str, int] = {
@@ -262,7 +304,7 @@ MIN_ROWS: dict[str, int] = {
     "nhl_special_teams_value": 370,
     "nhl_skater_rapm": 400,
     "nhl_skater_war": 400,
-    "nhl_unit_ratings": 7400,
+    "nhl_unit_ratings": 830,
 }
 
 
@@ -337,7 +379,9 @@ def build_pregame(season: int, inputs: SeasonInputs, tags: set[str], *, log=prin
                 )
                 pr = pr.filter(pl.col("game_id").is_in(day["game_id"].implode()))
                 if pr.height:
-                    props.append(pr.with_columns(pl.lit(d).alias("game_date")))
+                    # the skater box spells the season 20232024; every table here carries the end year
+                    end_year = pl.col("season").cast(pl.Int64) % 10_000
+                    props.append(pr.with_columns(end_year.alias("season"), pl.lit(d).alias("game_date")))
             if i % 25 == 0:
                 log(f"  {season} pregame: {i + 1}/{len(dates)} dates ({time.monotonic() - started:.0f}s)")
     out: dict[str, pl.DataFrame] = {}
@@ -360,11 +404,9 @@ def build_pregame(season: int, inputs: SeasonInputs, tags: set[str], *, log=prin
     if pred is not None and "nhl_total_goals_distribution" in tags:
         out["nhl_total_goals_distribution"] = _with_season(nhl_total_goals_distribution(pred), season)
     if want_props and props:
-        out["nhl_player_props"] = pl.concat(props).sort("game_date", "game_id", "player_id", "stat")
+        props_df = pl.concat(props).sort("game_date", "game_id", "player_id", "stat")
+        out["nhl_player_props"] = _with_season(props_df, season)  # raises on another season's rows
     return out
-
-
-BUILDERS = {"impact": build_impact, "pregame": build_pregame}
 
 
 # ----------------------------------------------------------------------------- write
@@ -374,11 +416,15 @@ def asset_path(out: Path, tag: str, season: int, fmt: str) -> Path:
     return out / tag / fmt / f"{tag}_{season}.{fmt}"
 
 
-def write_tag_season(df: pl.DataFrame, out: Path, tag: str, season: int, *, stamped_at: datetime) -> list[Path]:
+def write_tag_season(
+    df: pl.DataFrame, out: Path, tag: str, season: int, *, stamped_at: datetime, xg_model: str | None = None
+) -> list[Path]:
     """Write ``{tag}_{season}.{rds,csv,parquet}``; an empty frame writes nothing.
 
-    An empty frame also removes the season's files from an earlier build, so a stale file can
-    never be uploaded as this build's result.
+    ``xg_model`` (the ``shot_model_files`` label) goes into the parquet's file metadata, so a later
+    ``--no-build --upload`` still knows which shot model the season was built with. An empty frame
+    also removes the season's files from an earlier build, so a stale file can never be uploaded as
+    this build's result.
     """
     if df.height == 0:
         for fmt in FORMATS:
@@ -389,7 +435,7 @@ def write_tag_season(df: pl.DataFrame, out: Path, tag: str, season: int, *, stam
         path = asset_path(out, tag, season, fmt)
         path.parent.mkdir(parents=True, exist_ok=True)
         if fmt == "parquet":
-            df.write_parquet(path, compression="gzip")
+            df.write_parquet(path, compression="gzip", metadata={"xg_model": xg_model} if xg_model else None)
         elif fmt == "csv":
             df.write_csv(path)
         else:
@@ -400,12 +446,24 @@ def write_tag_season(df: pl.DataFrame, out: Path, tag: str, season: int, *, stam
     return paths
 
 
-def build(seasons: list[int], tags: set[str], out: Path, *, inputs: SeasonInputs | None = None, log=print) -> dict:
+def build(
+    seasons: list[int],
+    tags: set[str],
+    out: Path,
+    *,
+    inputs: SeasonInputs | None = None,
+    xg_model: str = "v1",
+    model_dir: Path | None = None,
+    log=print,
+) -> dict:
     """Build *tags* for *seasons* into *out*; returns ``{tag: {season: rows | hold reason}}``."""
     if tags & RAPM_DERIVED:
         check_sdv_py_pin()
     inputs = inputs or SeasonInputs()
     stamped_at = datetime.now(timezone.utc)
+    label = None
+    if any(BY_TAG[t].family == "impact" for t in tags):
+        model_dir, label = shot_model_files(xg_model, model_dir)
     report: dict[str, dict[int, int | str]] = {t: {} for t in sorted(tags)}
     for season in seasons:
         for family in FAMILIES:
@@ -421,11 +479,16 @@ def build(seasons: list[int], tags: set[str], out: Path, *, inputs: SeasonInputs
             if not todo:
                 continue
             log(f"{season} {family}: {', '.join(sorted(todo))}")
-            frames = BUILDERS[family](season, inputs, todo)
+            if family == "impact":
+                frames = build_impact(season, inputs, todo, xg_model=xg_model, model_dir=model_dir)
+            else:
+                frames = build_pregame(season, inputs, todo)
             for t in sorted(todo):
                 df = frames.get(t, pl.DataFrame())
                 check_frame(df, t, season)
-                write_tag_season(df, out, t, season, stamped_at=stamped_at)
+                write_tag_season(
+                    df, out, t, season, stamped_at=stamped_at, xg_model=label if family == "impact" else None
+                )
                 report[t][season] = df.height
                 log(f"  {t}_{season}: {df.height} rows")
         inputs.forget(season)
@@ -440,14 +503,9 @@ def manifest_name(tag: str) -> str:
 
 
 def _remote_manifest(tag: str, repo: str) -> dict:
-    """The manifest currently on the release (``{}`` when there is none)."""
-    try:
-        raw = publish._gh(
-            ["release", "download", tag, "--repo", repo, "--pattern", manifest_name(tag), "--output", "-"]
-        )
-    except subprocess.CalledProcessError:
-        return {}
-    return json.loads(raw) if raw.strip() else {}
+    """The manifest on the release. A failed download raises: read as "none", it would drop the other seasons."""
+    raw = publish._gh(["release", "download", tag, "--repo", repo, "--pattern", manifest_name(tag), "--output", "-"])
+    return json.loads(raw)
 
 
 def _sdv_py_source() -> str:
@@ -495,12 +553,18 @@ def write_manifest(out: Path, tag: str, seasons: list[int], previous: dict, *, s
             "rows": pl.scan_parquet(pq).select(pl.len()).collect().item(),
             "built_at": datetime.fromtimestamp(pq.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
             "source": source,  # per season: a later partial upload must not relabel older seasons
+            **({"xg_model": m} if (m := pl.read_parquet_metadata(pq).get("xg_model")) else {}),
             "files": {
                 p.name: publish._sha256(p).removeprefix("sha256:")
                 for f in FORMATS
                 if (p := asset_path(out, tag, season, f)).exists()
             },
         }
+    if len(models := {e["xg_model"] for e in entries.values() if "xg_model" in e}) > 1:
+        raise RuntimeError(
+            f"{tag}: seasons would mix shot models {sorted(models)}, whose ratings are on different scales; "
+            "build and upload every published season with one model"
+        )
     a = BY_TAG[tag]
     manifest = {
         "tag": tag,
@@ -526,7 +590,8 @@ def upload_tag(
     if not files:
         print(f"{tag}: nothing changed")
         return []
-    previous = _remote_manifest(tag, repo) if remote else {}
+    # a release can hold files and no manifest: a run that stopped before its last upload
+    previous = _remote_manifest(tag, repo) if manifest_name(tag) in (remote or {}) else {}
     manifest = write_manifest(out, tag, changed, previous, source=_sdv_py_source(), producer=_producer_source())
     todo = [*files, manifest]
     if dry_run:
@@ -586,6 +651,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m nhl_data_build.analytics_publish")
     ap.add_argument("--seasons", help="end years: 2024, 2010-2024 or 2022,2024")
     ap.add_argument("--only", default="all", help="all, impact, pregame, or a comma list of tags")
+    ap.add_argument("--xg-model", choices=XG_MODELS, default="v1", help="the shot model behind the impact tables")
+    ap.add_argument("--model-dir", type=Path, help="that model's files (default: v1 the release, v2 models/)")
     ap.add_argument("--out", default=str(REPO_ROOT / "dist" / "analytics"))
     ap.add_argument("--no-build", action="store_true", help="upload what is already in --out")
     ap.add_argument("--upload", action="store_true", help="upload changed assets, manifest last; verify digests")
@@ -595,15 +662,13 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.list:
         for a in ANALYTICS:
-            print(
-                f"{a.tag:32} {a.family:10} {a.grain:32} {a.blocked or ('shift-dependent' if a.shift_dependent else 'buildable')}"
-            )
+            print(f"{a.tag:32} {a.family:10} {a.grain:32} {a.blocked or 'buildable'}")
         return 0
     if not args.seasons:
         ap.error("--seasons is required")
     seasons, tags, out = parse_seasons(args.seasons), select_tags(args.only), Path(args.out)
     if not args.no_build:
-        report = build(seasons, tags, out)
+        report = build(seasons, tags, out, xg_model=args.xg_model, model_dir=args.model_dir)
         print(json.dumps(report, indent=2, sort_keys=True))
         if not args.upload:  # a local manifest for the build (an upload rewrites it, merged with the release's)
             for tag, by_season in report.items():

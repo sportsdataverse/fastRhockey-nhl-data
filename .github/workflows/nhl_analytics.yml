@@ -6,9 +6,9 @@
 #
 # A dispatch builds the requested seasons and families. It uploads only when `upload` is ticked,
 # and then only the changed seasons: an unchanged parquet skips its season, the manifest goes last,
-# and the sidecars are stamped only when something uploaded. Held and blocked analytics (the
-# RAPM-derived, microstat and EDGE tables, and the shift-dependent 2025-2027 seasons) are refused in
-# code, whatever the inputs say.
+# and the sidecars are stamped only when something uploaded. Blocked analytics (the microstat and
+# EDGE tables) are refused in code, whatever the inputs say. The five impact tables take their shots
+# from one model, `xg_model`; an upload that would leave a release with two models is refused.
 #
 # Credential scoping: SDV_GH_TOKEN, the cross-repo publish PAT, is set only on the upload step.
 
@@ -25,6 +25,12 @@ on:
         description: 'all, impact, pregame, or a comma list of tags'
         required: false
         default: 'all'
+      xg_model:
+        description: 'Shot model behind the impact tables: v1 (today) or v2 (models/xg_v2_*)'
+        required: false
+        type: choice
+        options: ['v1', 'v2']
+        default: 'v1'
       upload:
         description: 'Upload the changed assets (unticked = build + list what would upload)'
         required: false
@@ -53,6 +59,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             python
+            models
             pyproject.toml
             uv.lock
           sparse-checkout-cone-mode: true
@@ -70,11 +77,12 @@ jobs:
         env:
           SEASONS: ${{ inputs.seasons || '2027' }}
           ONLY: ${{ inputs.only || 'all' }}
+          XG_MODEL: ${{ inputs.xg_model || 'v1' }}
           PYTHONUNBUFFERED: '1'
         run: |
           cd python
           uv run --no-sync python -m nhl_data_build.analytics_publish --seasons "${SEASONS}" --only "${ONLY}" \
-            --out "$GITHUB_WORKSPACE/dist/analytics"
+            --xg-model "${XG_MODEL}" --out "$GITHUB_WORKSPACE/dist/analytics"
 
       - name: List what would upload
         if: ${{ !inputs.upload }}

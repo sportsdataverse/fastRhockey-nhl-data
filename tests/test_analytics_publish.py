@@ -8,6 +8,7 @@ snapshot as of that date and never a later one, and that the manifest lands afte
 import datetime as dt
 import importlib
 import json
+import subprocess
 
 import polars as pl
 import pytest
@@ -29,15 +30,11 @@ D1, D2, D3 = dt.date(2023, 10, 10), dt.date(2023, 10, 11), dt.date(2023, 10, 12)
 # ----------------------------------------------------------------------------- holds and selection
 
 
-def test_holds_follow_the_upstream_bugs():
-    st, gsax, rapm = ap.BY_TAG["nhl_special_teams_value"], ap.BY_TAG["nhl_goalie_gsax"], ap.BY_TAG["nhl_skater_rapm"]
-    assert ap.hold_reason(st, 2024) is None
-    for season in (2025, 2026, 2027):
-        assert "mojibake" in ap.hold_reason(st, season)
-        assert ap.hold_reason(gsax, season) is None  # pbp on-ice columns are clean for MTL games
-    # the RAPM-derived tables build once sdv-py has game-grouped CV folds and the exact ridge solve
-    assert ap.hold_reason(rapm, 2015) is None
-    assert "mojibake" in ap.hold_reason(rapm, 2025)
+def test_only_blocked_tables_and_early_seasons_are_held():
+    for a in ap.ANALYTICS:
+        if a.family in ap.FAMILIES:  # the published shifts name Montreal correctly in every season now
+            assert [ap.hold_reason(a, s) for s in (2010, 2025, 2026, 2027)] == [None] * 4
+            assert "starts in 2010" in ap.hold_reason(a, 2009)
     assert ap.hold_reason(ap.BY_TAG["nhl_faceoff_value"], 2024).startswith("blocked")
 
 
@@ -45,8 +42,8 @@ def test_select_tags_never_selects_a_blocked_analytic():
     every = ap.select_tags("all")
     assert every == {a.tag for a in ap.ANALYTICS if not a.blocked}
     assert {"nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war"} <= ap.select_tags("impact")
-    # predictions and props are held for sdv-py fixes (NaN probabilities, the 20232024 season)
-    assert ap.select_tags("pregame") == {"nhl_team_ratings", "nhl_score_distribution", "nhl_total_goals_distribution"}
+    assert ap.select_tags("pregame") == {a.tag for a in ap.ANALYTICS if a.family == "pregame"}
+    assert not {"nhl_faceoff_value", "nhl_edge_skater_season"} & every
     with pytest.raises(SystemExit):
         ap.select_tags("nhl_nope")
 
@@ -59,8 +56,15 @@ def test_parse_seasons():
 # ----------------------------------------------------------------------------- as-of wiring
 
 
+class _Calls(list):
+    """The impact functions called, in order; ``seen`` holds what each was given."""
+
+
 class _Inputs:
     """SeasonInputs stand-in: a three-date schedule and a skater box."""
+
+    def forget(self, season):
+        """Nothing is kept per season here."""
 
     def __init__(self):
         self.frames = {
@@ -74,6 +78,7 @@ class _Inputs:
                 }
             ),
             "skater_box": pl.DataFrame({"game_id": [1, 2]}),
+            "rosters": pl.DataFrame({"r": [1]}),
             "pbp": pl.DataFrame({"x": [1]}),
         }
 
@@ -111,7 +116,8 @@ def fake_sdv(monkeypatch):
         snap = team_ratings(seasons, as_of_date=as_of_date)
         calls["props"].append((as_of_date, snap["adj_xgf"][0]))
         return pl.DataFrame(
-            {"season": [2024] * 4, "game_id": [1, 2, 3, 4], "player_id": [9] * 4, "stat": ["shots"] * 4}
+            # the season as the skater box spells it
+            {"season": [20232024] * 4, "game_id": [1, 2, 3, 4], "player_id": [9] * 4, "stat": ["shots"] * 4}
         )
 
     monkeypatch.setattr(tr, "nhl_team_ratings", ratings)
@@ -123,7 +129,7 @@ def fake_sdv(monkeypatch):
 
 
 def test_each_game_date_is_priced_from_its_own_as_of_snapshot(fake_sdv):
-    every = {a.tag for a in ap.ANALYTICS if a.family == "pregame"}  # the wiring, held or not
+    every = {a.tag for a in ap.ANALYTICS if a.family == "pregame"}
     out = ap.build_pregame(2024, _Inputs(), every, log=lambda *_: None)
     # one snapshot per regular-season/playoff date, each as of that date (strictly before it)
     assert fake_sdv["ratings"] == [D1, D2]
@@ -132,6 +138,7 @@ def test_each_game_date_is_priced_from_its_own_as_of_snapshot(fake_sdv):
     # props see the box through D2 but the D2 snapshot, never a D3 one
     assert fake_sdv["props"] == [(D2 + dt.timedelta(days=1), float(D2.day))]
     assert out["nhl_player_props"]["game_id"].to_list() == [2, 3]
+    assert out["nhl_player_props"]["season"].to_list() == [2024, 2024]  # the end year, like every other table
     pred = out["nhl_game_predictions"]
     assert pred["as_of_date"].to_list() == [D2, D2] and pred["season"].to_list() == [2024, 2024]
     assert out["nhl_team_ratings"]["as_of_date"].unique().to_list() == [D2]
@@ -221,9 +228,9 @@ def test_an_unchanged_season_is_skipped_and_nothing_is_stamped(tmp_path, gh):
 def test_held_seasons_never_upload(tmp_path, gh):
     tag = "nhl_special_teams_value"
     _built(tmp_path, tag, 2024)
-    _built(tmp_path, tag, 2026)  # e.g. built by hand before the shifts repair
-    sent = ap.upload_tag(tmp_path, tag, [2024, 2026])
-    assert not any("2026" in n for n in sent)
+    _built(tmp_path, tag, 2009)  # e.g. built by hand
+    sent = ap.upload_tag(tmp_path, tag, [2009, 2024])
+    assert not any("2009" in n for n in sent)
     m = json.loads((tmp_path / tag / f"{tag}_manifest.json").read_text(encoding="utf-8"))
     assert sorted(m["seasons"]) == ["2024"]
 
@@ -252,7 +259,20 @@ IMPACT = ("nhl_goalie_gsax", "nhl_special_teams_value", "nhl_skater_rapm", "nhl_
 @pytest.fixture
 def fake_impact(monkeypatch):
     """Each impact function returns a one-row frame naming itself, so a missing call shows as a missing tag."""
-    called = []
+    called, seen = _Calls(), {}
+    called.seen = seen
+    scored = pl.DataFrame({"xg": [0.1]})
+
+    def score(pbp, **kw):
+        seen["score"] = kw
+        return scored
+
+    def stints(shifts, frame):
+        seen.setdefault("stints", []).append(frame)
+        return pl.DataFrame({"start_s": [0]})
+
+    monkeypatch.setattr(importlib.import_module("sportsdataverse.nhl._impact_xg"), "score_shots", score)
+    monkeypatch.setattr(importlib.import_module("sportsdataverse.nhl.nhl_rapm"), "build_stints", stints)
     for mod, fn in (
         ("nhl_gsax", "nhl_goalie_gsax"),
         ("nhl_special_teams", "nhl_special_teams_value"),
@@ -261,8 +281,9 @@ def fake_impact(monkeypatch):
         ("nhl_war", "nhl_skater_war"),
     ):
 
-        def stub(pbp, shifts, _fn=fn, **_):
+        def stub(pbp, shifts, _fn=fn, **kw):
             called.append(_fn)
+            seen[_fn] = (pbp, kw)
             return pl.DataFrame({"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "fn": [_fn]})
 
         monkeypatch.setattr(importlib.import_module(f"sportsdataverse.nhl.{mod}"), fn, stub)
@@ -273,12 +294,102 @@ def test_build_impact_builds_every_impact_tag(fake_impact):
     inputs = _Inputs()
     inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
     frames = ap.build_impact(2024, inputs, set(IMPACT))
-    assert sorted(fake_impact) == sorted(IMPACT)
+    assert sorted(fake_impact) == sorted([*IMPACT, "nhl_unit_ratings"])  # the lines, then the pairs
     for t in IMPACT:
-        assert frames[t].height == 1 and frames[t]["fn"][0] == t and frames[t]["season"][0] == 2024
+        assert frames[t]["fn"][0] == t and frames[t]["season"][0] == 2024
+        assert frames[t].height == (2 if t == "nhl_unit_ratings" else 1)
+    assert frames["nhl_unit_ratings"]["unit_type"].to_list() == ["forward_line", "defense_pair"]
     assert {a.tag for a in ap.ANALYTICS if a.family == "impact" and not a.blocked} == set(IMPACT)
     with pytest.raises(ValueError, match="no impact builder"):
         ap.build_impact(2024, inputs, {"nhl_nope"})
+
+
+@pytest.mark.parametrize("xg_model", ap.XG_MODELS)
+def test_the_impact_tables_share_one_scoring_one_set_of_stints_and_one_rapm(fake_impact, xg_model):
+    inputs = _Inputs()
+    inputs.frames |= {"shifts": pl.DataFrame({"x": [1]}), "rosters": pl.DataFrame({"r": [1]})}
+    ap.build_impact(2024, inputs, set(IMPACT), xg_model=xg_model)
+    seen = fake_impact.seen
+    assert len(seen["stints"]) == 1 and fake_impact.count("nhl_skater_rapm") == 1
+    for t in IMPACT:
+        pbp, kw = seen[t]
+        assert pbp is seen["stints"][0] and kw["xg_scored"] is True and kw["xg_model"] == xg_model
+        assert ("_stints" in kw) == (t != "nhl_goalie_gsax")
+        assert ("_rapm" in kw) == (t in ("nhl_unit_ratings", "nhl_skater_war"))
+    assert seen["nhl_skater_rapm"][1]["strength_states"] == ["5v5"]
+    v2 = xg_model == "v2"  # v2 reads the committed boosters and the rosters; v1 the release's, and neither
+    assert seen["score"]["model_dir"] == (ap.MODEL_DIR if v2 else None)
+    assert (seen["score"]["players"] is inputs.frames["rosters"]) == v2
+    assert seen["nhl_unit_ratings"][1]["players"] is inputs.frames["rosters"]  # real lines need the positions
+
+
+def test_a_table_built_alone_asks_for_nothing_it_does_not_need(fake_impact):
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    assert set(ap.build_impact(2024, inputs, {"nhl_goalie_gsax"})) == {"nhl_goalie_gsax"}
+    assert fake_impact == ["nhl_goalie_gsax"] and "stints" not in fake_impact.seen
+    assert set(ap.build_impact(2024, inputs, {"nhl_unit_ratings"})) == {"nhl_unit_ratings"}  # RAPM is not published
+
+
+def test_the_shot_model_is_named_from_its_own_manifest(monkeypatch):
+    meta = json.loads((ap.MODEL_DIR / "xg_v2_meta.json").read_text(encoding="utf-8"))
+    assert ap.shot_model_files("v2") == (ap.MODEL_DIR, f"v2 {meta['version']}")
+    # the committed v1 file names none, so a build that reads it says so instead of publishing unlabeled
+    monkeypatch.setattr(importlib.import_module("sportsdataverse.nhl.nhl_xg"), "ensure_xg_models", lambda d: d)
+    with pytest.raises(ValueError, match="names no version"):
+        ap.shot_model_files("v1", ap.MODEL_DIR)
+
+
+def test_every_season_scores_with_the_files_the_label_was_read_from(fake_impact, tmp_path, monkeypatch):
+    """The release can change during a long build, so it is asked once and not for each season."""
+    files, asked = tmp_path / "models", []
+    files.mkdir()
+    (files / "xg_model_meta.json").write_text('{"version": "A"}', encoding="utf-8")
+    monkeypatch.setattr(
+        importlib.import_module("sportsdataverse.nhl.nhl_xg"), "ensure_xg_models", lambda d: asked.append(d) or files
+    )
+    monkeypatch.setattr(ap, "check_sdv_py_pin", lambda: None)
+    monkeypatch.setattr(ap, "check_frame", lambda *a, **k: None)
+    inputs, used = _Inputs(), []
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    build_impact = ap.build_impact
+    monkeypatch.setattr(ap, "build_impact", lambda *a, **k: used.append(k["model_dir"]) or build_impact(*a, **k))
+    ap.build([2023, 2024], {"nhl_goalie_gsax"}, tmp_path, inputs=inputs, log=lambda *_: None)
+    assert asked == [None] and used == [files, files]
+    built = pl.read_parquet_metadata(ap.asset_path(tmp_path, "nhl_goalie_gsax", 2024, "parquet"))
+    assert built["xg_model"] == "v1 A"
+
+
+def test_a_manifest_that_cannot_be_read_stops_the_upload(tmp_path, gh, monkeypatch):
+    """Read as "no manifest", it would lose the other seasons and let two shot models onto one release."""
+    tag = "nhl_team_ratings"
+    _built(tmp_path, tag, 2023)
+    ap.upload_tag(tmp_path, tag, [2023])
+    _built(tmp_path, tag, 2024)
+    before, fake = dict(gh["remote"]), publish._gh
+
+    def down(args):
+        if args[:2] == ["release", "download"]:
+            raise subprocess.CalledProcessError(1, args)
+        return fake(args)
+
+    monkeypatch.setattr(publish, "_gh", down)
+    with pytest.raises(subprocess.CalledProcessError):
+        ap.upload_tag(tmp_path, tag, [2024])
+    assert gh["remote"] == before
+    # files and no manifest: a run that stopped before its last upload can be finished
+    del gh["remote"][f"{tag}_manifest.json"]
+    assert ap.upload_tag(tmp_path, tag, [2024])[-1] == f"{tag}_manifest.json"
+
+
+def test_the_manifest_names_each_seasons_shot_model_and_refuses_two(tmp_path):
+    ok, tag = pl.DataFrame({"player_id": [1], "xg_rapm": [0.1]}), "nhl_skater_rapm"
+    ap.write_tag_season(ok, tmp_path, tag, 2024, stamped_at=dt.datetime(2026, 12, 13), xg_model="v2 B")
+    seasons = json.loads(ap.write_manifest(tmp_path, tag, [2024], {}, source="s", producer="p").read_text())["seasons"]
+    assert seasons["2024"]["xg_model"] == "v2 B"
+    old = {"seasons": {"2023": {"rows": 1, "source": "s", "xg_model": "v1 A"}}}
+    with pytest.raises(RuntimeError, match="mix shot models"):
+        ap.write_manifest(tmp_path, tag, [2024], old, source="s", producer="p")
 
 
 def test_check_frame_refuses_empty_nonfinite_and_duplicate_tables():
@@ -323,6 +434,7 @@ def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypat
     inputs = _Inputs()
     inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
     monkeypatch.setattr(ap, "check_sdv_py_pin", lambda: None)
+    monkeypatch.setattr(ap, "shot_model_files", lambda *_: (tmp_path, "v1 A"))  # the release is not asked in a test
     rapm = importlib.import_module("sportsdataverse.nhl.nhl_rapm")
     monkeypatch.setattr(
         rapm, "nhl_skater_rapm", lambda pbp, shifts, **_: pl.DataFrame({"player_id": [1], "v": [float("nan")]})
