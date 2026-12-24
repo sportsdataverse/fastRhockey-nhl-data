@@ -14,7 +14,8 @@ Families (``--only``):
 
 * ``impact`` -- goaltending, special teams, RAPM, line ratings and WAR, one row per player- (or
   unit-) season, from the season's ``load_nhl_pbp_full`` + ``load_nhl_shifts`` frames. The shots are
-  scored once and the stints built once, then shared. ``--xg-model`` names the shot model: ``v1``
+  scored once and the stints built once, then shared, and one 5v5 RAPM feeds the ratings, the lines
+  and WAR. A season's regular season and playoffs count together. ``--xg-model`` names the shot model: ``v1``
   (the default, the ``nhl_xg_models`` release's boosters, today's ``xg``) or ``v2`` (``nhl_shot_quality``, read
   from this repo's committed ``models/`` unless ``--model-dir`` says otherwise).
 * ``pregame`` -- the as-of tables. For every game date ``d`` of the season:
@@ -201,7 +202,10 @@ def shot_model_label(xg_model: str, model_dir: Path | None = None) -> str:
         meta = (model_dir or MODEL_DIR) / "xg_v2_meta.json"
     else:
         meta = ensure_xg_models(model_dir) / "xg_model_meta.json"
-    return f"{xg_model} {json.loads(meta.read_text(encoding='utf-8'))['version']}"
+    version = json.loads(meta.read_text(encoding="utf-8")).get("version")
+    if not version:  # the committed v1 file has none: only the released manifest names its version
+        raise ValueError(f"{meta} names no version, so the build could not say which model scored it")
+    return f"{xg_model} {version}"
 
 
 def build_impact(
@@ -236,16 +240,17 @@ def build_impact(
         out["nhl_goalie_gsax"] = nhl_goalie_gsax(scored, shifts, **shared)
     if tags - {"nhl_goalie_gsax"}:
         shared["_stints"] = build_stints(shifts, scored)
-    if tags & {"nhl_skater_rapm", "nhl_unit_ratings"}:
-        rapm = nhl_skater_rapm(scored, shifts, **shared)
+    if tags & RAPM_DERIVED:
+        # one 5v5 fit for all three: a rating over every strength would credit power-play ice time
+        rapm = nhl_skater_rapm(scored, shifts, strength_states=["5v5"], **shared)
         if "nhl_skater_rapm" in tags:
             out["nhl_skater_rapm"] = rapm
         if "nhl_unit_ratings" in tags:
             out["nhl_unit_ratings"] = nhl_unit_ratings(scored, shifts, _rapm=rapm, **shared)
+        if "nhl_skater_war" in tags:
+            out["nhl_skater_war"] = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
     if "nhl_special_teams_value" in tags:
         out["nhl_special_teams_value"] = nhl_special_teams_value(scored, shifts, **shared)
-    if "nhl_skater_war" in tags:
-        out["nhl_skater_war"] = nhl_skater_war(scored, shifts, **shared)
     return {t: _with_season(df, season) for t, df in sorted(out.items())}
 
 
@@ -275,9 +280,9 @@ def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
 
 
 #: Row floors for a completed season, 40% of the 2024 build (gsax 98, special teams 923, RAPM 1,008,
-#: WAR 1,010, units 18,613; acc0233-nhl-an4 on 2026-12-13). Units fall faster than games: 2013's
-#: 48-game, 30-team season, estimated from the 2024 frame as units over 20*82/48 min x 30/32, is
-#: ~11,200 (56 games: ~12,900), so 7,400 holds. The skater tables keep every skater with ice time
+#: WAR 1,010; acc0233-nhl-an4 on 2026-12-13; units 16,185, forward trios with 20 minutes together at
+#: 5v5, 2026-12-24). Units fall faster than games: the 48 games of 2013 give 9,855 and the 56 of
+#: 2021 give 11,312, so 6,400 holds. The skater tables keep every skater with ice time
 #: (~900 even in 2013). Pregame tables are per game and keep only the 0-row allowance. A floor
 #: raised later also blocks re-uploading an older season that sits under it.
 MIN_ROWS: dict[str, int] = {
@@ -285,7 +290,7 @@ MIN_ROWS: dict[str, int] = {
     "nhl_special_teams_value": 370,
     "nhl_skater_rapm": 400,
     "nhl_skater_war": 400,
-    "nhl_unit_ratings": 7400,
+    "nhl_unit_ratings": 6400,
 }
 
 

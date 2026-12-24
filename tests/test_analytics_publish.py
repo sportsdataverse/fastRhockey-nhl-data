@@ -307,7 +307,9 @@ def test_the_impact_tables_share_one_scoring_one_set_of_stints_and_one_rapm(fake
     for t in IMPACT:
         pbp, kw = seen[t]
         assert pbp is seen["stints"][0] and kw["xg_scored"] is True and kw["xg_model"] == xg_model
-        assert ("_stints" in kw) == (t != "nhl_goalie_gsax") and ("_rapm" in kw) == (t == "nhl_unit_ratings")
+        assert ("_stints" in kw) == (t != "nhl_goalie_gsax")
+        assert ("_rapm" in kw) == (t in ("nhl_unit_ratings", "nhl_skater_war"))
+    assert seen["nhl_skater_rapm"][1]["strength_states"] == ["5v5"]
     v2 = xg_model == "v2"  # v2 reads the committed boosters and the rosters; v1 the release's, and neither
     assert seen["score"]["model_dir"] == (ap.MODEL_DIR if v2 else None)
     assert (seen["score"]["players"] is inputs.frames["rosters"]) == v2
@@ -321,9 +323,13 @@ def test_a_table_built_alone_asks_for_nothing_it_does_not_need(fake_impact):
     assert set(ap.build_impact(2024, inputs, {"nhl_unit_ratings"})) == {"nhl_unit_ratings"}  # RAPM is not published
 
 
-def test_the_shot_model_is_named_from_its_own_manifest():
+def test_the_shot_model_is_named_from_its_own_manifest(monkeypatch):
     meta = json.loads((ap.MODEL_DIR / "xg_v2_meta.json").read_text(encoding="utf-8"))
     assert ap.shot_model_label("v2") == f"v2 {meta['version']}"
+    # the committed v1 file names none, so a build that reads it says so instead of publishing unlabeled
+    monkeypatch.setattr(importlib.import_module("sportsdataverse.nhl.nhl_xg"), "ensure_xg_models", lambda d: d)
+    with pytest.raises(ValueError, match="names no version"):
+        ap.shot_model_label("v1", ap.MODEL_DIR)
 
 
 def test_the_manifest_names_each_seasons_shot_model_and_refuses_two(tmp_path):
