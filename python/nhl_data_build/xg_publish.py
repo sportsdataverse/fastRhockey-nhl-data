@@ -32,6 +32,9 @@ every league the module carries (nhl, pwhl). They are kept out of
 exactly the four xG files. Bump the ``sportsdataverse`` pin in ``uv.lock``
 before publishing new constants.
 
+The second-generation shot model (``xg_v2_*.json``) has its own manifest too, ``xg_v2_meta.json``, and goes
+up only when named: ``--only xg_v2``. The first-generation files stay what every consumer reads by default.
+
 Usage::
 
     python -m nhl_data_build.xg_publish                             # build into dist/nhl_xg_models, no upload
@@ -57,6 +60,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VARIANTS = ("5v5", "st")
 MANIFEST = "xg_model_meta.json"
 XG_FILES = tuple(f for v in VARIANTS for f in (f"xg_model_{v}.json", f"feats_{v}.txt"))
+V2_MANIFEST = "xg_v2_meta.json"
 CONSTANTS_MANIFEST = "nhl_model_constants_meta.json"
 WP_MODEL = "nhl_in_game_wp.json"
 # asset name -> the sportsdataverse-py module whose LEAGUE_CONSTANTS it carries
@@ -107,6 +111,21 @@ def build(models: Path, out: Path, *, source: str) -> dict:
         "files": files,
     }
     (out / MANIFEST).write_bytes((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    return manifest
+
+
+def build_v2(models: Path, out: Path, *, source: str) -> dict:
+    """Write the second-generation boosters in *models* and their manifest into *out*; returns the manifest."""
+    meta = json.loads((models / V2_MANIFEST).read_text(encoding="utf-8"))
+    out.mkdir(parents=True, exist_ok=True)
+    for name, want in meta["files"].items():
+        have = publish._sha256(models / name).removeprefix("sha256:")
+        if have != want:
+            raise ValueError(f"{name}: not the booster {V2_MANIFEST} describes -- the sidecar is from another fit")
+        (out / name).write_bytes((models / name).read_bytes())
+    keys = ("xg_model_ps", "version", "trained_at", "recent_from", "features", "outcomes", "files")
+    manifest = {**{k: meta[k] for k in keys}, "source": source}
+    (out / V2_MANIFEST).write_bytes((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return manifest
 
 
@@ -174,6 +193,11 @@ def upload(out: Path, manifest: dict, *, repo: str = publish._REPO) -> int:
     return _upload_set(out, manifest["files"], MANIFEST, repo=repo)
 
 
+def upload_v2(out: Path, manifest: dict, *, repo: str = publish._REPO) -> int:
+    """Upload the second-generation boosters, then their manifest, and check the digests."""
+    return _upload_set(out, manifest["files"], V2_MANIFEST, repo=repo)
+
+
 def upload_constants(out: Path, manifest: dict, *, repo: str = publish._REPO) -> int:
     """Upload the model constants, then their manifest, and check the digests."""
     return _upload_set(out, manifest["files"], CONSTANTS_MANIFEST, repo=repo)
@@ -213,15 +237,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(REPO_ROOT / "dist" / TAG))
     ap.add_argument("--upload", action="store_true", help="upload to the release (--clobber) and verify digests")
     ap.add_argument(
-        "--only", choices=("all", "xg", "constants"), default="all", help="the xG set, the model constants, or both"
+        "--only",
+        choices=("all", "xg", "constants", "xg_v2"),
+        default="all",
+        help="the xG set, the model constants, both (all), or the second-generation shot model (never in all)",
     )
     args = ap.parse_args(argv)
+    if args.upload and Path(args.models).resolve() != (REPO_ROOT / "models").resolve():
+        ap.error("--upload takes the committed models/ only: the manifest names this checkout's commit as their source")
     out = Path(args.out)
     sets = []
     if args.only in ("all", "xg"):
         sets.append((build(Path(args.models), out, source=_source()), upload))
     if args.only in ("all", "constants"):
         sets.append((build_constants(out, **_sdv_py_constants()), upload_constants))
+    if args.only == "xg_v2":
+        sets.append((build_v2(Path(args.models), out, source=_source()), upload_v2))
     for manifest, _ in sets:
         print(json.dumps(manifest, indent=2, sort_keys=True))
     if args.upload:

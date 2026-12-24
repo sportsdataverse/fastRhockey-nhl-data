@@ -35,10 +35,16 @@ suites:
         artifact: models/xg_model_st.json
         release_tag: null
         gate: "cv_auc >= 0.75 (observed 0.7574); max holdout-season |z| <= 3.0 (observed 2.04)"
+      xg_v2:
+        stage: python/nhl_model_03_xg_v2.py
+        artifact: models/xg_v2_goal_recent.json  # one of six; xg_v2_meta.json names and hashes them all
+        release_tag: null  # not published; nothing reads it by default
+        gate: "cv_auc >= 0.77 5v5 (observed 0.788) and >= 0.75 st (0.766); st max season |z| <= 3.0 (observed 2.46); beats v1 by > 2 SE on games v1 never trained on (5v5 -0.00185, SE 0.00012; st -0.00320, SE 0.00032)"
     sidecars:  # committed only with a gate-passing promoted retrain
       - models/xg_model_meta.json   # feature lists, CV + exact-holdout metrics, per-season calibration
       - models/xg_model_split.json  # train/test game_id partition per variant
       - models/xg_model_report.md
+      - models/xg_v2_meta.json      # v2: feature order, out-of-fold metrics, sha256 of each booster
 
 # hockeyR reproduction lineage — R-only, retrained via the local runbook
 # (needs the hockeyR-data sibling checkout); no CI trigger by design.

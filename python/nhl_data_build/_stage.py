@@ -24,6 +24,7 @@ if any copy fails, and the run then returns a non-zero rc.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -36,24 +37,33 @@ LEDGER = REPO_ROOT / "models" / "ledger.jsonl"
 CANDIDATE_DIR = ".candidate"
 
 
-def _seed_candidate(champion_dir: Path, candidate: Path) -> None:
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _seed_candidate(champion_dir: Path, candidate: Path) -> dict[str, str]:
     """Start the candidate from the current champion files (minus dotfiles).
 
     ``train_xg_models`` MERGES a single-variant run into the sidecars it finds in
     its output dir, so an empty candidate dir would drop the sibling variant's
     ``info_*`` / split entries. The fingerprint store (a dotfile) is deliberately
-    not copied -- it belongs to the champion dir only.
+    not copied -- it belongs to the champion dir only. Returns each copied file's digest,
+    so that only what the stage changed is promoted: a sibling stage may have replaced a
+    file in the meantime, and copying the seed back would undo it.
     """
     if candidate.exists():
         shutil.rmtree(candidate)
     candidate.mkdir(parents=True, exist_ok=True)
+    seeded: dict[str, str] = {}
     if not champion_dir.is_dir():
-        return
+        return seeded
     for src in champion_dir.iterdir():
         # the ledger is appended to in place while the candidate trains; a seeded copy
         # would be promoted back over the new row (run 43181159544 lost both rows that way)
         if src.is_file() and not src.name.startswith(".") and src.resolve() != LEDGER.resolve():
             shutil.copy2(src, candidate / src.name)
+            seeded[src.name] = _digest(candidate / src.name)
+    return seeded
 
 
 def _snapshot(champion_dir: Path, promote: list[Path], rollback: Path) -> None:
@@ -110,7 +120,7 @@ def run_stage(
         return 0
 
     candidate = champion_dir / CANDIDATE_DIR / name
-    _seed_candidate(champion_dir, candidate)
+    seeded = _seed_candidate(champion_dir, candidate)
     gates = train(candidate)
 
     fp.append_ledger(
@@ -138,7 +148,18 @@ def run_stage(
     if missing:
         print(f"[{name}] ERROR: expected artifact(s) not written: {[a.name for a in missing]}")
         return 1
-    promote = [p for p in sorted(candidate.iterdir()) if p.is_file() and not p.name.startswith(".")]
+    promote = [
+        p
+        for p in sorted(candidate.iterdir())
+        if p.is_file() and not p.name.startswith(".") and _digest(p) != seeded.get(p.name)
+    ]
+    # Stages 01 and 02 share xg_model_meta.json: one that finished while this one trained must not be half undone.
+    live = {p.name: _digest(p) for p in champion_dir.iterdir() if p.is_file()}
+    moved = sorted(n for n in {p.name for p in promote} | (seeded.keys() - live.keys()) if live.get(n) != seeded.get(n))
+    if moved:
+        print(f"[{name}] ERROR: changed by another run during training: {moved}")
+        print(f"[{name}] NOT promoted -- run the stage again. candidate kept for inspection: {candidate}")
+        return 1
     rollback = champion_dir / CANDIDATE_DIR / f"{name}.rollback"
     _snapshot(champion_dir, promote, rollback)
     try:

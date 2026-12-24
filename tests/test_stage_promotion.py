@@ -12,7 +12,9 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
 from nhl_data_build._stage import CANDIDATE_DIR, run_stage
+from nhl_data_build.fingerprint import FINGERPRINT_STORE
 
 
 def _sha(p: Path) -> str:
@@ -200,3 +202,50 @@ def test_promotion_keeps_the_ledger_row_it_just_wrote(tmp_path, monkeypatch):
     assert rc == 0
     rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert [r["model"] for r in rows] == ["old", "xg_5v5"], rows
+
+
+def test_only_what_the_stage_changed_is_promoted(tmp_path, monkeypatch):
+    """A file another stage replaced during the training keeps the other stage's version."""
+    models, artifacts = _champion(tmp_path)
+    monkeypatch.setattr("nhl_data_build._stage.LEDGER", tmp_path / "ledger.jsonl")
+    sibling = models / "xg_model_st.json"
+    sibling.write_text("OLD", encoding="utf-8")
+
+    def train(out_dir: Path):
+        _write_candidate(out_dir, "NEW")
+        (out_dir / "xg_model_report.md").write_text("NEW-REPORT", encoding="utf-8")
+        sibling.write_text("RETRAINED", encoding="utf-8")
+        return {"gate_pass": True}
+
+    rc = run_stage(name="xg_5v5", suite="nhl_data_build", config={}, artifacts=artifacts, train=train, force=True)
+    assert rc == 0
+    assert (models / "xg_model_5v5.json").read_text(encoding="utf-8") == "NEW-BOOSTER"
+    assert (models / "xg_model_report.md").read_text(encoding="utf-8") == "NEW-REPORT"  # changed, though not listed
+    assert sibling.read_text(encoding="utf-8") == "RETRAINED"
+
+
+@pytest.mark.parametrize("change", ["rewritten", "deleted", "deleted, not retrained"])
+def test_a_champion_file_that_changed_during_training_is_not_overwritten(tmp_path, monkeypatch, capsys, change):
+    """Stages 01 and 02 write one manifest: finishing 01 while 02 trains left 01's booster under the old manifest."""
+    models, artifacts = _champion(tmp_path)
+    monkeypatch.setattr("nhl_data_build._stage.LEDGER", tmp_path / "ledger.jsonl")
+    booster, manifest = artifacts
+    touched = booster if change.endswith("not retrained") else manifest
+
+    def train(out_dir: Path):
+        meta = json.loads((out_dir / manifest.name).read_text(encoding="utf-8"))
+        (out_dir / manifest.name).write_text(json.dumps({**meta, "info_st": 1}), encoding="utf-8")
+        if change == "rewritten":
+            touched.write_text(json.dumps({**meta, "info_5v5": "NEW"}), encoding="utf-8")
+        else:
+            touched.unlink()
+        return {"gate_pass": True}
+
+    rc = run_stage(name="xg_st", suite="nhl_data_build", config={}, artifacts=artifacts, train=train, force=True)
+
+    assert rc == 1
+    assert touched.name in capsys.readouterr().out
+    assert "info_st" not in (manifest.read_text(encoding="utf-8") if manifest.exists() else "")
+    if change == "rewritten":
+        assert json.loads(manifest.read_text(encoding="utf-8"))["info_5v5"] == "NEW"
+    assert not (models / FINGERPRINT_STORE).exists()  # so the next run retrains

@@ -1213,6 +1213,7 @@ Every numbered pipeline stage in `python/` (auto-listed; run subsets with the `s
 - `python/nhl_data_19_publish.py`
 - `python/nhl_model_01_xg_5v5.py`
 - `python/nhl_model_02_xg_st.py`
+- `python/nhl_model_03_xg_v2.py`
 
 ## License
 
