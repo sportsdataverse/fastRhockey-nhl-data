@@ -157,9 +157,12 @@ def test_memoized_loaders_are_restored():
 # ----------------------------------------------------------------------------- upload
 
 
-def _built(tmp_path, tag, season, value=1.0):
+def _built(tmp_path, tag, season, value=1.0, model="v1 A"):
+    """A season's files as ``build`` writes them: an impact table names its shot model."""
     df = pl.DataFrame({"season": [season], "player_id": [7], "v": [value]})
-    return ap.write_tag_season(df, tmp_path, tag, season, stamped_at=dt.datetime(2026, 11, 30, tzinfo=dt.timezone.utc))
+    model = model if ap.BY_TAG[tag].family == "impact" else None
+    at = dt.datetime(2026, 11, 30, tzinfo=dt.timezone.utc)
+    return ap.write_tag_season(df, tmp_path, tag, season, stamped_at=at, xg_model=model)
 
 
 @pytest.fixture
@@ -217,7 +220,7 @@ def test_an_unchanged_season_is_skipped_and_nothing_is_stamped(tmp_path, gh):
     gh["calls"].clear()
     _built(tmp_path, tag, 2024)  # a rebuild: the rds write time differs, the parquet does not
     assert ap.upload_tag(tmp_path, tag, [2024]) == []
-    assert gh["calls"] == []
+    assert [c[:2] for c in gh["calls"]] == [["release", "download"]]  # the manifest is read, nothing is sent
     # a changed season re-sends its files and a manifest that still carries the untouched season
     _built(tmp_path, tag, 2023)
     _built(tmp_path, tag, 2024, value=2.0)
@@ -360,6 +363,71 @@ def test_every_season_scores_with_the_files_the_label_was_read_from(fake_impact,
     assert built["xg_model"] == "v1 A"
 
 
+def _manifest(tmp_path, tag):
+    return (tmp_path / tag / f"{tag}_manifest.json").read_text(encoding="utf-8")
+
+
+def test_a_season_with_no_recorded_model_is_refused_like_a_second_model(tmp_path, gh):
+    """It could be either model. The other seasons must be uploaded with it, all built with one."""
+    tag = "nhl_skater_rapm"
+    _built(tmp_path, tag, 2023)
+    ap.upload_tag(tmp_path, tag, [2023])
+    old = json.loads(_manifest(tmp_path, tag))
+    del old["seasons"]["2023"]["xg_model"]  # written before the files named their model
+    gh["manifest"] = json.dumps(old)
+    before = dict(gh["remote"])
+    _built(tmp_path, tag, 2024, model="v2 B")
+    with pytest.raises(RuntimeError, match=r"no shot model is recorded for \['2023'\]"):
+        ap.upload_tag(tmp_path, tag, [2024])
+    gh["manifest"] = json.dumps({"seasons": {}})  # on the release and in no manifest
+    with pytest.raises(RuntimeError, match=r"no shot model is recorded for \['2023'\]"):
+        ap.upload_tag(tmp_path, tag, [2024])
+    _built(tmp_path, tag, 2024, model=None)  # an unlabeled file coming in
+    gh["manifest"] = json.dumps(old | {"seasons": {"2023": old["seasons"]["2023"] | {"xg_model": "v1 A"}}})
+    with pytest.raises(RuntimeError, match=r"no shot model is recorded for \['2024'\]"):
+        ap.upload_tag(tmp_path, tag, [2024])
+    assert gh["remote"] == before
+    _built(tmp_path, tag, 2023, model="v2 B")
+    _built(tmp_path, tag, 2024, model="v2 B")
+    assert ap.upload_tag(tmp_path, tag, [2023, 2024])[-1] == f"{tag}_manifest.json"
+
+
+def test_a_switch_of_model_that_stopped_halfway_can_be_finished(tmp_path, gh, monkeypatch):
+    """The files that went up are not sent again, and the manifest still has to say what they are."""
+    tag = "nhl_skater_rapm"
+    for season in (2023, 2024):
+        _built(tmp_path, tag, season)
+    ap.upload_tag(tmp_path, tag, [2023, 2024])
+    gh["manifest"] = _manifest(tmp_path, tag)
+    for season in (2023, 2024):
+        _built(tmp_path, tag, season, value=2.0, model="v2 B")
+    upload = publish.publish_file
+
+    def stops(name):
+        def send(path, tag, *, repo):
+            if path.name == name:
+                raise OSError("the run was cut")
+            upload(path, tag, repo=repo)
+
+        return send
+
+    monkeypatch.setattr(publish, "publish_file", stops(f"{tag}_2024.rds"))  # 2023 is up
+    with pytest.raises(OSError, match="cut"):
+        ap.upload_tag(tmp_path, tag, [2023, 2024])
+    monkeypatch.setattr(publish, "publish_file", stops(f"{tag}_manifest.json"))  # everything but the manifest is up
+    with pytest.raises(OSError, match="cut"):
+        ap.upload_tag(tmp_path, tag, [2023, 2024])
+    monkeypatch.setattr(publish, "publish_file", upload)
+    _built(tmp_path, tag, 2023, value=2.0, model="v2 B")  # rebuilt: another rds, the same parquet
+    assert ap.upload_tag(tmp_path, tag, [2023, 2024]) == [f"{tag}_manifest.json"]
+    seasons = json.loads(_manifest(tmp_path, tag))["seasons"]
+    assert {e["xg_model"] for e in seasons.values()} == {"v2 B"}
+    for entry in seasons.values():
+        assert all(gh["remote"][name] == f"sha256:{digest}" for name, digest in entry["files"].items())
+    gh["manifest"] = _manifest(tmp_path, tag)
+    assert ap.upload_tag(tmp_path, tag, [2023, 2024]) == []
+
+
 def test_a_manifest_that_cannot_be_read_stops_the_upload(tmp_path, gh, monkeypatch):
     """Read as "no manifest", it would lose the other seasons and let two shot models onto one release."""
     tag = "nhl_team_ratings"
@@ -473,8 +541,8 @@ def test_upload_plan_gates_a_file_from_an_earlier_build(tmp_path):
 
 def test_manifest_records_the_source_per_season(tmp_path):
     ok = pl.DataFrame({"player_id": [1], "xg_rapm": [0.1]})
-    ap.write_tag_season(ok, tmp_path, "nhl_skater_rapm", 2024, stamped_at=dt.datetime(2026, 12, 13))
-    prev = {"seasons": {"2023": {"rows": 1, "source": "old@1"}}}
+    ap.write_tag_season(ok, tmp_path, "nhl_skater_rapm", 2024, stamped_at=dt.datetime(2026, 12, 13), xg_model="v1 A")
+    prev = {"seasons": {"2023": {"rows": 1, "source": "old@1", "xg_model": "v1 A"}}}
     path = ap.write_manifest(tmp_path, "nhl_skater_rapm", [2024], prev, source="new@2", producer="p@0")
     seasons = json.loads(path.read_text())["seasons"]
     assert seasons["2024"]["source"] == "new@2" and seasons["2023"]["source"] == "old@1"

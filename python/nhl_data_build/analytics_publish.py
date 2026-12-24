@@ -544,10 +544,60 @@ def plan_upload(out: Path, tag: str, seasons: list[int], remote: dict[str, str])
     return files, changed
 
 
-def write_manifest(out: Path, tag: str, seasons: list[int], previous: dict, *, source: str, producer: str) -> Path:
-    """Merge *seasons*' files into the *previous* manifest and write it into ``out/tag``."""
-    entries = {str(k): v for k, v in (previous.get("seasons") or {}).items()}
+def unrecorded(out: Path, tag: str, seasons: list[int], remote: dict[str, str], previous: dict) -> list[int]:
+    """Seasons whose parquet is on the release as built here and whose manifest entry is missing or older.
+
+    A run that stopped after its files and before its manifest leaves them, and no file is left to upload.
+    """
+    entries, found = previous.get("seasons") or {}, []
     for season in seasons:
+        pq = asset_path(out, tag, season, "parquet")
+        if not pq.exists() or remote.get(pq.name) != publish._sha256(pq):
+            continue
+        recorded = (entries.get(str(season)) or {}).get("files", {}).get(pq.name)
+        if f"sha256:{recorded}" != remote[pq.name]:
+            found.append(season)
+    return found
+
+
+def check_one_model(tag: str, entries: dict[str, dict], live: set[str]) -> None:
+    """Refuse an impact release whose seasons do not all name one shot model.
+
+    *live* is every asset the release will hold. A season on it with no entry, or an entry with no
+    model, could be either model, so it is refused like a second one.
+    """
+    if BY_TAG[tag].family != "impact":
+        return
+    on_release = {m.group(1) for n in live if (m := re.fullmatch(rf"{tag}_(\d{{4}})\.parquet", n))}
+    unknown = sorted(s for s in on_release | entries.keys() if not entries.get(s, {}).get("xg_model"))
+    if unknown:
+        raise RuntimeError(f"{tag}: no shot model is recorded for {unknown}; rebuild and upload those seasons too")
+    if len(models := {e["xg_model"] for e in entries.values()}) > 1:
+        raise RuntimeError(
+            f"{tag}: seasons would mix shot models {sorted(models)}, whose ratings are on different scales; "
+            "build and upload every published season with one model"
+        )
+
+
+def write_manifest(
+    out: Path,
+    tag: str,
+    seasons: list[int],
+    previous: dict,
+    *,
+    source: str,
+    producer: str,
+    remote: dict[str, str] | None = None,
+    recorded: list[int] | None = None,
+) -> Path:
+    """Merge *seasons*' files into the *previous* manifest and write it into ``out/tag``.
+
+    The *recorded* seasons are on the release already, so their digests are the release's own
+    (*remote*): an rds embeds its write time and differs from build to build.
+    """
+    entries = {str(k): v for k, v in (previous.get("seasons") or {}).items()}
+    remote, recorded = remote or {}, recorded or []
+    for season in sorted({*seasons, *recorded}):
         pq = asset_path(out, tag, season, "parquet")
         entries[str(season)] = {
             "rows": pl.scan_parquet(pq).select(pl.len()).collect().item(),
@@ -555,16 +605,12 @@ def write_manifest(out: Path, tag: str, seasons: list[int], previous: dict, *, s
             "source": source,  # per season: a later partial upload must not relabel older seasons
             **({"xg_model": m} if (m := pl.read_parquet_metadata(pq).get("xg_model")) else {}),
             "files": {
-                p.name: publish._sha256(p).removeprefix("sha256:")
+                p.name: (remote[p.name] if season in recorded else publish._sha256(p)).removeprefix("sha256:")
                 for f in FORMATS
-                if (p := asset_path(out, tag, season, f)).exists()
+                if (p := asset_path(out, tag, season, f)).exists() and (season not in recorded or p.name in remote)
             },
         }
-    if len(models := {e["xg_model"] for e in entries.values() if "xg_model" in e}) > 1:
-        raise RuntimeError(
-            f"{tag}: seasons would mix shot models {sorted(models)}, whose ratings are on different scales; "
-            "build and upload every published season with one model"
-        )
+    check_one_model(tag, entries, {*remote, *(asset_path(out, tag, s, "parquet").name for s in seasons)})
     a = BY_TAG[tag]
     manifest = {
         "tag": tag,
@@ -587,12 +633,22 @@ def upload_tag(
     """Upload *tag*'s changed season files, then its manifest LAST, stamp the sidecars, check digests."""
     remote = publish._release_digests(tag, repo)
     files, changed = plan_upload(out, tag, seasons, remote or {})
-    if not files:
+    # a release can hold files and no manifest, or an old one: a run that stopped before its last upload
+    previous = _remote_manifest(tag, repo) if manifest_name(tag) in (remote or {}) else {}
+    recorded = [s for s in unrecorded(out, tag, seasons, remote or {}, previous) if s not in changed]
+    if not files and not recorded:
         print(f"{tag}: nothing changed")
         return []
-    # a release can hold files and no manifest: a run that stopped before its last upload
-    previous = _remote_manifest(tag, repo) if manifest_name(tag) in (remote or {}) else {}
-    manifest = write_manifest(out, tag, changed, previous, source=_sdv_py_source(), producer=_producer_source())
+    manifest = write_manifest(
+        out,
+        tag,
+        changed,
+        previous,
+        source=_sdv_py_source(),
+        producer=_producer_source(),
+        remote=remote,
+        recorded=recorded,
+    )
     todo = [*files, manifest]
     if dry_run:
         state = "new release" if remote is None else "existing release"
@@ -613,7 +669,7 @@ def upload_tag(
     bad = {p.name: live.get(p.name) for p in todo if live.get(p.name) != publish._sha256(p)}
     if bad:
         raise RuntimeError(f"{tag}: release digests do not match what was uploaded: {bad}")
-    print(f"{tag}: uploaded {len(todo)} assets (seasons {changed}); digests verified")
+    print(f"{tag}: uploaded {len(todo)} assets (seasons {sorted({*changed, *recorded})}); digests verified")
     return [p.name for p in todo]
 
 
