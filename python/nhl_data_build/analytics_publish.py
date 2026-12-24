@@ -15,9 +15,10 @@ Families (``--only``):
 * ``impact`` -- goaltending, special teams, RAPM, line ratings and WAR, one row per player- (or
   unit-) season, from the season's ``load_nhl_pbp_full`` + ``load_nhl_shifts`` frames. The shots are
   scored once and the stints built once, then shared, and one 5v5 RAPM feeds the ratings, the lines
-  and WAR. A season's regular season and playoffs count together. ``--xg-model`` names the shot model: ``v1``
-  (the default, the ``nhl_xg_models`` release's boosters, today's ``xg``) or ``v2`` (``nhl_shot_quality``, read
-  from this repo's committed ``models/`` unless ``--model-dir`` says otherwise).
+  and WAR. A season's regular season and playoffs count together. ``--xg-model`` names the shot
+  model: ``v1`` (the default, the ``nhl_xg_models`` release's boosters, today's ``xg``) or ``v2``
+  (``nhl_shot_quality``, read from this repo's committed ``models/`` unless ``--model-dir`` says
+  otherwise).
 * ``pregame`` -- the as-of tables. For every game date ``d`` of the season:
   ``nhl_team_ratings(season, as_of_date=d)`` (games strictly before ``d``) is that date's rating
   snapshot; ``nhl_predict_games`` prices the games on ``d`` from that snapshot alone;
