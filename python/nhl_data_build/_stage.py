@@ -153,6 +153,13 @@ def run_stage(
         for p in sorted(candidate.iterdir())
         if p.is_file() and not p.name.startswith(".") and _digest(p) != seeded.get(p.name)
     ]
+    # Stages 01 and 02 share xg_model_meta.json: one that finished while this one trained must not be half undone.
+    live = {p.name: _digest(p) for p in champion_dir.iterdir() if p.is_file()}
+    moved = sorted(n for n in {p.name for p in promote} | (seeded.keys() - live.keys()) if live.get(n) != seeded.get(n))
+    if moved:
+        print(f"[{name}] ERROR: changed by another run during training: {moved}")
+        print(f"[{name}] NOT promoted -- run the stage again. candidate kept for inspection: {candidate}")
+        return 1
     rollback = champion_dir / CANDIDATE_DIR / f"{name}.rollback"
     _snapshot(champion_dir, promote, rollback)
     try:

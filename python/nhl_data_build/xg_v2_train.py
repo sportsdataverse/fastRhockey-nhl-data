@@ -42,7 +42,7 @@ PARTS = ("goal", "outcome", "on_goal")
 BOOSTERS = tuple(f"xg_v2_{part}_{era}.json" for part in PARTS for era in ERAS)
 _SEED = 37
 _FOLDS = 5
-# Chosen on 2023-24 and 2024-25, tested on 2025-26 and 2026-27 (models/REGISTRY.md, 2026-12-24).
+# Tested on seasons left out of training: models/REGISTRY.md, 2026-12-24.
 _PARAMS = {
     "max_depth": 4,
     "gamma": 1,
@@ -97,7 +97,7 @@ def _train_part(frame: pl.DataFrame, part: str, *, quick: bool) -> tuple:
     """Fit one booster; returns it, its tree count and the out-of-fold predictions in *frame*'s row order.
 
     Out-of-fold rows are predicted with the shooter known. Each fold stops where its own held-out games say, which
-    flatters the pooled log loss by 0.00002; the booster is fitted on all rows with the folds' mean count.
+    flatters the pooled log loss a little; the booster is fitted on all rows with the folds' mean count.
     """
     import xgboost as xgb
     from sportsdataverse.nhl.nhl_shot_quality import shot_feature_matrix

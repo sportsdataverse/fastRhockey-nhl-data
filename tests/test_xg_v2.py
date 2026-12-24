@@ -6,17 +6,21 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import nhl_model_03_xg_v2 as stage
 import numpy as np
 import polars as pl
 import pytest
 from nhl_data_build import xg_publish
 from nhl_data_build.xg_v2_train import (
+    _HAND,
     BOOSTERS,
     META_FILE,
     _against_first_generation,
     _labels,
     _train_part,
+    penalty_shot_rate,
     train,
     training_frame,
 )
@@ -157,6 +161,7 @@ def test_the_standard_error_clusters_by_game():
 
 def test_a_fold_is_scored_by_a_booster_that_never_saw_its_games(monkeypatch):
     import xgboost as xgb
+    from sportsdataverse.nhl.nhl_shot_quality import shot_feature_matrix
 
     pbp, players = _real_game()
     games = [2024020001 + g for g in range(12)]
@@ -164,18 +169,22 @@ def test_a_fold_is_scored_by_a_booster_that_never_saw_its_games(monkeypatch):
     # every row gets its own shot distance, so that a matrix row can be traced to its game
     frame = frame.with_columns(distance=pl.int_range(pl.len()).cast(pl.Float64))
     game_of = frame["game_id"].cast(pl.Int64).to_list()
+    hand = [shot_feature_matrix(frame)[1].index(c) for c in _HAND]
     seen = []
     matrix, fit = xgb.QuantileDMatrix, xgb.train
 
     def spy_matrix(x, *args, **kwargs):
         made = matrix(x, *args, **kwargs)
-        made.rows = {int(d) for d in x[:, 0]}
+        made.order = [int(d) for d in x[:, 0]]
+        made.rows = set(made.order)
+        made.hidden = np.isnan(x[:, hand]).all(axis=1).mean()  # share of rows without a known shooter
         return made
 
     def spy_fit(params, data, *args, **kwargs):
         booster = fit(params, data, *args, **kwargs)
-        held = [d.rows for d, _ in kwargs.get("evals", [])]
-        seen.append((data.rows, held, booster.predict(kwargs["evals"][0][0]) if held else None))
+        held = [d for d, _ in kwargs.get("evals", [])]
+        upto = (0, booster.best_iteration + 1) if held else (0, 0)
+        seen.append((data, held, booster.predict(held[0], iteration_range=upto) if held else None))
         return booster
 
     monkeypatch.setattr(xgb, "QuantileDMatrix", spy_matrix)
@@ -183,11 +192,13 @@ def test_a_fold_is_scored_by_a_booster_that_never_saw_its_games(monkeypatch):
     _, best, oof = _train_part(frame, "goal", quick=True)
     *folds, (final, no_eval, _) = seen
     assert len(folds) == len(best) == 5 and not no_eval
-    assert final == set(range(frame.height))
-    scored = [row for _, (held,), _ in folds for row in held]
+    assert final.rows == set(range(frame.height))
+    scored = [row for _, (held,), _ in folds for row in held.order]
     assert sorted(scored) == list(range(frame.height))  # each row once
-    for fitted, (held,), _ in folds:
-        assert not {game_of[r] for r in fitted} & {game_of[r] for r in held}
+    for fitted, (held,), predicted in folds:
+        assert not {game_of[r] for r in fitted.rows} & {game_of[r] for r in held.rows}
+        assert oof[held.order] == pytest.approx(predicted)  # each row keeps its own prediction
+        assert 0.05 < fitted.hidden < 0.15 and held.hidden == 0  # a tenth of the shooters hidden, in training only
     assert oof.shape == (frame.height,) and ((oof > 0) & (oof < 1)).all()
 
 
@@ -198,8 +209,10 @@ def test_a_whole_training_run_compares_on_unseen_games_only(tmp_path, monkeypatc
     known = {k: set(v["train_game_ids"]) for k, v in split.items() if isinstance(v, dict)}
     both = sorted(known["5v5"] & known["st"])
     early = [g for g in both if g // 1000000 == 2021][:40]
-    unseen = [g for g in range(2024020001, 2024021313) if g not in known["5v5"] | known["st"]][:40]
-    seasons = {2022: (_copies(pbp, early), players), 2025: (_copies(pbp, unseen), players)}
+    ids = [y * 1000000 + 20000 + n for y in (2023, 2024, 2025) for n in range(1, 1313)]
+    unseen = [g for g in ids if g not in known["5v5"] | known["st"]][:40]
+    # the last season of the early model and the first of the recent one
+    seasons = {2023: (_copies(pbp, early), players), 2024: (_copies(pbp, unseen), players)}
     meta = train(seasons, tmp_path / "out", model_dir=MODELS, quick=True)
     block = meta["out_of_fold"]
     assert len(early) == len(unseen) == 40  # enough that no fold is empty
@@ -208,4 +221,22 @@ def test_a_whole_training_run_compares_on_unseen_games_only(tmp_path, monkeypatc
         assert (first["games"], first["n"] * 2) == (40, n), name  # the games it trained on are left out
     assert block["all"]["new"]["n"] == block["5v5"]["new"]["n"] + block["st"]["new"]["n"]
     assert set(meta["files"]) == set(BOOSTERS) == {p.name for p in (tmp_path / "out").glob("*.json")} - {META_FILE}
-    assert {e: v["seasons"] for e, v in meta["info"].items()} == {"early": [2022], "recent": [2025]}
+    assert {e: v["seasons"] for e, v in meta["info"].items()} == {"early": [2023], "recent": [2024]}
+
+
+def test_the_penalty_shot_rate_counts_shootouts_and_penalty_shots_only():
+    shots = pl.read_ndjson(FIX / "penalty_shots_2025.ndjson")  # two games of 2024-25; provenance: PENALTY_SHOTS.md
+    assert penalty_shot_rate(shots) == pytest.approx(4 / 11)
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [('{"url": "u", "vcs_info": {"vcs": "git", "commit_id": "abc123"}}', "abc123"), ('{"url": "u"}', "1.2.3"), (None, "1.2.3")],
+)
+def test_the_fingerprint_names_the_sportsdataverse_commit(monkeypatch, record, expected):
+    installed = SimpleNamespace(version="1.2.3", read_text=lambda name: record)
+    monkeypatch.setattr(stage.importlib.metadata, "distribution", lambda name: installed)
+    asked = {}
+    monkeypatch.setattr("nhl_data_build._stage.run_stage", lambda **kwargs: asked.update(kwargs) or 0)
+    assert stage.main([]) == 0
+    assert asked["config"]["sdv_py"] == expected

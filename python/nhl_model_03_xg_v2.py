@@ -53,7 +53,11 @@ def v2_gates(out_of_fold: dict) -> dict:
 
 
 def _sdv_py() -> str:
-    """The installed sportsdataverse-py commit: the shot features and labels are its code, not this suite's."""
+    """The installed sportsdataverse-py commit: the shot features and labels are its code, not this suite's.
+
+    Only an install from git records one. Any other install gives the version, so after editing a local checkout
+    retrain with ``--force``.
+    """
     dist = importlib.metadata.distribution("sportsdataverse")
     vcs = json.loads(dist.read_text("direct_url.json") or "{}").get("vcs_info", {})
     return vcs.get("commit_id") or dist.version
