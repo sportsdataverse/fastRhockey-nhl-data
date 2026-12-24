@@ -94,7 +94,7 @@ _LAST_EVENT_COL = {
 # reading all of it killed both CI retrain jobs on 2026-11-12 (run 43147042866: no
 # output, exit 143 / cancelled), so the stages read only these.
 TRAINING_COLUMNS: tuple[str, ...] = (
-    "game_id", "season", "period_type", "event_type", "secondary_type", "strength_state",
+    "game_id", "season", "period", "period_type", "event_type", "secondary_type", "strength_state",
     "game_seconds", "x", "y", "x_fixed", "shot_distance", "shot_angle", "empty_net",
     "home_skaters", "away_skaters", "event_team", "event_team_abbr", "home_team", "home_abbr",
     "away_team", "away_abbr",
@@ -159,6 +159,13 @@ def prepare_training_frame(pbp: pl.DataFrame, *, variant: str) -> pl.DataFrame:
     scorer -- fastRhockey, fastRhockey-nhl-raw, sportsdataverse-py -- applies it to 5v5 shots
     only. With no skater-count feature it learned a blended conversion rate and over-predicted
     the 5v5 shots it scores (2010-11 published goals/xG 0.934 vs 1.003 on its own frame).
+
+    Rows are filtered and lagged exactly as the scorers do it: line changes are not events, a lag
+    never crosses a period, and the strength filter comes AFTER the lags, so the event before a
+    shot is the real previous event and not the previous one at the same strength. Until the
+    2026-12-23 rebuild the published files had no ``game_id`` on CHANGE rows, which kept them out
+    of the per-game lag by accident; with it filled, a lag that keeps them reads "CHANGE" as the
+    last event and silently drops 40% of 5v5 and 27% of special-teams shots (2025-26).
     """
     if variant not in ("5v5", "st"):
         raise ValueError(f"variant must be '5v5' or 'st', got {variant!r}")
@@ -166,13 +173,10 @@ def prepare_training_frame(pbp: pl.DataFrame, *, variant: str) -> pl.DataFrame:
     df = df.filter(
         (pl.col("period_type") != "SHOOTOUT")
         & ((pl.col("secondary_type") != "Penalty Shot") | pl.col("secondary_type").is_null())
+        & (pl.col("event_type") != "CHANGE")
     )
-    if variant == "st":
-        df = df.filter(pl.col("strength_state").is_in(_ST_STRENGTHS))
-    else:  # train on the population the scorers route to this booster
-        df = df.filter(pl.col("strength_state") == "5v5")
 
-    grp = "game_id"
+    grp = ["game_id", "period"]
     df = (
         df.with_columns(event_zone=_event_zone())
         .with_columns(
@@ -189,6 +193,11 @@ def prepare_training_frame(pbp: pl.DataFrame, *, variant: str) -> pl.DataFrame:
         )
     )
     df = df.filter(pl.col("event_type").is_in(_FENWICK) & pl.col("last_event_type").is_in(_VALID_LAST))
+    # Train each booster on the population the scorers route to it.
+    if variant == "st":
+        df = df.filter(pl.col("strength_state").is_in(_ST_STRENGTHS))
+    else:
+        df = df.filter(pl.col("strength_state") == "5v5")
     # No early return on empty: the expressions below run on a 0-row frame so the output keeps
     # the full feature schema callers/tests expect.
 
