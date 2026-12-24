@@ -16,6 +16,8 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
+import json
 from pathlib import Path
 
 
@@ -50,6 +52,13 @@ def v2_gates(out_of_fold: dict) -> dict:
     }
 
 
+def _sdv_py() -> str:
+    """The installed sportsdataverse-py commit: the shot features and labels are its code, not this suite's."""
+    dist = importlib.metadata.distribution("sportsdataverse")
+    vcs = json.loads(dist.read_text("direct_url.json") or "{}").get("vcs_info", {})
+    return vcs.get("commit_id") or dist.version
+
+
 def main(argv: list[str] | None = None) -> int:
     from nhl_data_build._stage import REPO_ROOT, run_stage
     from nhl_data_build.xg_v2_train import BOOSTERS, META_FILE
@@ -74,7 +83,9 @@ def main(argv: list[str] | None = None) -> int:
         name="xg_v2",
         suite="nhl_data_build",
         force=args.force,
-        config={"model": "xg_v2", "pbp": args.pbp, "players": args.players, "quick": args.quick},
+        config={
+            "model": "xg_v2", "pbp": args.pbp, "players": args.players, "quick": args.quick, "sdv_py": _sdv_py()
+        },  # fmt: skip
         artifacts=[Path(args.out) / n for n in (*BOOSTERS, META_FILE)],
         train=train,
         smoke=args.quick,

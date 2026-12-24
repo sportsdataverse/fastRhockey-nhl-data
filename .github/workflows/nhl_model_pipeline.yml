@@ -2,7 +2,7 @@
 #
 # Wires the previously-unwired retrain (registry cadence read "as-needed /
 # manual" with no workflow behind it — the stranded-retrain failure). The
-# annual cron exercises both stages once a year; dispatch runs any subset.
+# annual cron exercises every stage once a year; dispatch runs any subset.
 #
 # Artifacts are COMMITTED in this repo (models/*.json) — that is the promotion
 # step, and it stays human: this workflow uploads the retrained files + ledger

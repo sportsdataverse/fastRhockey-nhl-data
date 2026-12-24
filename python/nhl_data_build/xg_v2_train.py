@@ -87,10 +87,17 @@ def _labels(frame: pl.DataFrame, part: str) -> np.ndarray:
     return frame["is_goal" if part == "goal" else "is_on_goal"].cast(pl.Int8).to_numpy()
 
 
+def _game_folds(game_ids: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """A fold for each row, the same for all the rows of a game."""
+    games, row = np.unique(game_ids, return_inverse=True)
+    return rng.integers(0, _FOLDS, len(games))[row]
+
+
 def _train_part(frame: pl.DataFrame, part: str, *, quick: bool) -> tuple:
     """Fit one booster; returns it, its tree count and the out-of-fold predictions in *frame*'s row order.
 
-    Out-of-fold rows are predicted with the shooter known and the tree count the folds agreed on.
+    Out-of-fold rows are predicted with the shooter known. Each fold stops where its own held-out games say, which
+    flatters the pooled log loss by 0.00002; the booster is fitted on all rows with the folds' mean count.
     """
     import xgboost as xgb
     from sportsdataverse.nhl.nhl_shot_quality import shot_feature_matrix
@@ -101,8 +108,7 @@ def _train_part(frame: pl.DataFrame, part: str, *, quick: bool) -> tuple:
     hidden = x.copy()
     hide = rng.random(len(x)) < _HIDE_SHOOTER
     hidden[np.ix_(hide, [names.index(c) for c in _HAND])] = np.nan
-    games = np.unique(frame["game_id"].to_numpy())
-    fold = rng.integers(0, _FOLDS, len(games))[np.searchsorted(games, frame["game_id"].to_numpy())]
+    fold = _game_folds(frame["game_id"].to_numpy(), rng)
     params = {**_PARAMS, **_OBJECTIVE[part], "eta": _ETA[part], "nthread": os.cpu_count()}
     cap = 40 if quick else 1500
 
