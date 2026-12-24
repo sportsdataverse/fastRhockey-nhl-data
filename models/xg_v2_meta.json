@@ -1,0 +1,876 @@
+{
+  "xg_model_ps": 0.317259,
+  "version": "2026-12-24",
+  "trained_at": "2026-12-24T06:44:40+00:00",
+  "recent_from": 2024,
+  "features": [
+    "distance",
+    "angle",
+    "x_attack",
+    "y_abs",
+    "is_empty_net",
+    "skaters_for",
+    "skaters_against",
+    "type_wrist",
+    "type_snap",
+    "type_slap",
+    "type_backhand",
+    "type_wrap",
+    "type_tip",
+    "type_deflect",
+    "type_poke",
+    "type_bat",
+    "type_between",
+    "type_cradle",
+    "seconds_since_last",
+    "distance_from_last",
+    "last_x_attack",
+    "last_y_side",
+    "last_same_team",
+    "puck_speed",
+    "angle_change",
+    "own_rebound",
+    "off_rush",
+    "last_faceoff",
+    "last_giveaway",
+    "last_takeaway",
+    "last_blocked_shot",
+    "last_hit",
+    "last_shot",
+    "last_missed_shot",
+    "last_goal",
+    "last_stop",
+    "last_penalty",
+    "shooter_is_defence",
+    "shooter_shoots_right",
+    "y_off_wing"
+  ],
+  "outcomes": [
+    "rebound",
+    "frozen",
+    "stopped",
+    "in_zone",
+    "out_of_zone"
+  ],
+  "info": {
+    "early": {
+      "seasons": [
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018,
+        2019,
+        2020,
+        2021,
+        2022,
+        2023
+      ],
+      "n_shots": 1501414,
+      "n_games": 17715,
+      "goal": {
+        "rounds_per_fold": [
+          884,
+          1027,
+          756,
+          722,
+          682
+        ],
+        "rounds": 814,
+        "cv_logloss": 0.2070012944585878
+      },
+      "outcome": {
+        "rounds_per_fold": [
+          494,
+          574,
+          528,
+          424,
+          474
+        ],
+        "rounds": 498,
+        "cv_logloss": 1.3135417081202247,
+        "auc": {
+          "rebound": 0.6462380924611805,
+          "frozen": 0.6178056451210735,
+          "stopped": 0.597883881112795,
+          "in_zone": 0.6133052454924226,
+          "out_of_zone": 0.6022321148274696
+        }
+      },
+      "on_goal": {
+        "rounds_per_fold": [
+          483,
+          477,
+          515,
+          409,
+          549
+        ],
+        "rounds": 486,
+        "cv_logloss": 0.5604923739584314,
+        "auc": 0.6443556722309538
+      }
+    },
+    "recent": {
+      "seasons": [
+        2024,
+        2025,
+        2026,
+        2027
+      ],
+      "n_shots": 411814,
+      "n_games": 4792,
+      "goal": {
+        "rounds_per_fold": [
+          522,
+          586,
+          535,
+          602,
+          489
+        ],
+        "rounds": 546,
+        "cv_logloss": 0.21289201870936708
+      },
+      "outcome": {
+        "rounds_per_fold": [
+          176,
+          159,
+          189,
+          141,
+          164
+        ],
+        "rounds": 165,
+        "cv_logloss": 1.3269594358765484,
+        "auc": {
+          "rebound": 0.6371642081432041,
+          "frozen": 0.6158013479979173,
+          "stopped": 0.5942362356622338,
+          "in_zone": 0.6015949246000213,
+          "out_of_zone": 0.609889675719867
+        }
+      },
+      "on_goal": {
+        "rounds_per_fold": [
+          227,
+          168,
+          256,
+          194,
+          209
+        ],
+        "rounds": 210,
+        "cv_logloss": 0.6076861667549255,
+        "auc": 0.63591412854234
+      }
+    }
+  },
+  "out_of_fold": {
+    "all": {
+      "new": {
+        "n": 1885362,
+        "logloss": 0.20836453685264594,
+        "auc": 0.7884734022209896,
+        "goals_per_xg": 0.9992584962556227
+      },
+      "per_season_calibration": [
+        {
+          "season": 2009,
+          "n": 108976,
+          "goals": 7222,
+          "xg_sum": 7189.59,
+          "goal_rate": 0.0663,
+          "mean_xg": 0.066,
+          "ratio": 1.0045,
+          "se_ratio": 0.0108,
+          "z": 0.4176313755165422,
+          "auc": 0.7791
+        },
+        {
+          "season": 2010,
+          "n": 110001,
+          "goals": 7138,
+          "xg_sum": 7137.78,
+          "goal_rate": 0.0649,
+          "mean_xg": 0.0649,
+          "ratio": 1.0,
+          "se_ratio": 0.0108,
+          "z": 0.002855381290007503,
+          "auc": 0.789
+        },
+        {
+          "season": 2011,
+          "n": 107402,
+          "goals": 6880,
+          "xg_sum": 6918.08,
+          "goal_rate": 0.0641,
+          "mean_xg": 0.0644,
+          "ratio": 0.9945,
+          "se_ratio": 0.011,
+          "z": -0.500397089099962,
+          "auc": 0.7907
+        },
+        {
+          "season": 2012,
+          "n": 65230,
+          "goals": 4205,
+          "xg_sum": 4164.96,
+          "goal_rate": 0.0645,
+          "mean_xg": 0.0639,
+          "ratio": 1.0096,
+          "se_ratio": 0.0142,
+          "z": 0.6768903000253073,
+          "auc": 0.7855
+        },
+        {
+          "season": 2013,
+          "n": 109326,
+          "goals": 7009,
+          "xg_sum": 6981.72,
+          "goal_rate": 0.0641,
+          "mean_xg": 0.0639,
+          "ratio": 1.0039,
+          "se_ratio": 0.011,
+          "z": 0.3565171275816503,
+          "auc": 0.7868
+        },
+        {
+          "season": 2014,
+          "n": 108335,
+          "goals": 6917,
+          "xg_sum": 6918.28,
+          "goal_rate": 0.0638,
+          "mean_xg": 0.0639,
+          "ratio": 0.9998,
+          "se_ratio": 0.011,
+          "z": -0.01686316536313896,
+          "auc": 0.7868
+        },
+        {
+          "season": 2015,
+          "n": 108102,
+          "goals": 6976,
+          "xg_sum": 7000.09,
+          "goal_rate": 0.0645,
+          "mean_xg": 0.0648,
+          "ratio": 0.9966,
+          "se_ratio": 0.0109,
+          "z": -0.3154602874925665,
+          "auc": 0.7902
+        },
+        {
+          "season": 2016,
+          "n": 109534,
+          "goals": 7073,
+          "xg_sum": 7102.13,
+          "goal_rate": 0.0646,
+          "mean_xg": 0.0648,
+          "ratio": 0.9959,
+          "se_ratio": 0.0109,
+          "z": -0.37772605451472113,
+          "auc": 0.7881
+        },
+        {
+          "season": 2017,
+          "n": 118157,
+          "goals": 7850,
+          "xg_sum": 7820.08,
+          "goal_rate": 0.0664,
+          "mean_xg": 0.0662,
+          "ratio": 1.0038,
+          "se_ratio": 0.0103,
+          "z": 0.36993762013826054,
+          "auc": 0.784
+        },
+        {
+          "season": 2018,
+          "n": 116315,
+          "goals": 7975,
+          "xg_sum": 7949.54,
+          "goal_rate": 0.0686,
+          "mean_xg": 0.0683,
+          "ratio": 1.0032,
+          "se_ratio": 0.0102,
+          "z": 0.3128054915593714,
+          "auc": 0.7833
+        },
+        {
+          "season": 2019,
+          "n": 102466,
+          "goals": 7026,
+          "xg_sum": 7053.65,
+          "goal_rate": 0.0686,
+          "mean_xg": 0.0688,
+          "ratio": 0.9961,
+          "se_ratio": 0.0108,
+          "z": -0.3618164074485566,
+          "auc": 0.7902
+        },
+        {
+          "season": 2020,
+          "n": 77356,
+          "goals": 5400,
+          "xg_sum": 5345.48,
+          "goal_rate": 0.0698,
+          "mean_xg": 0.0691,
+          "ratio": 1.0102,
+          "se_ratio": 0.0125,
+          "z": 0.8177297276774997,
+          "auc": 0.7931
+        },
+        {
+          "season": 2021,
+          "n": 119613,
+          "goals": 8573,
+          "xg_sum": 8589.27,
+          "goal_rate": 0.0717,
+          "mean_xg": 0.0718,
+          "ratio": 0.9981,
+          "se_ratio": 0.0098,
+          "z": -0.19271697098991983,
+          "auc": 0.7806
+        },
+        {
+          "season": 2022,
+          "n": 119929,
+          "goals": 8641,
+          "xg_sum": 8644.45,
+          "goal_rate": 0.0721,
+          "mean_xg": 0.0721,
+          "ratio": 0.9996,
+          "se_ratio": 0.0099,
+          "z": -0.040475838954922336,
+          "auc": 0.772
+        },
+        {
+          "season": 2023,
+          "n": 120303,
+          "goals": 8374,
+          "xg_sum": 8432.74,
+          "goal_rate": 0.0696,
+          "mean_xg": 0.0701,
+          "ratio": 0.993,
+          "se_ratio": 0.0099,
+          "z": -0.706332011087588,
+          "auc": 0.8009
+        },
+        {
+          "season": 2024,
+          "n": 117923,
+          "goals": 8224,
+          "xg_sum": 8234.94,
+          "goal_rate": 0.0697,
+          "mean_xg": 0.0698,
+          "ratio": 0.9987,
+          "se_ratio": 0.01,
+          "z": -0.13339372972895586,
+          "auc": 0.802
+        },
+        {
+          "season": 2025,
+          "n": 117204,
+          "goals": 8360,
+          "xg_sum": 8462.7,
+          "goal_rate": 0.0713,
+          "mean_xg": 0.0722,
+          "ratio": 0.9879,
+          "se_ratio": 0.0099,
+          "z": -1.2318279163233692,
+          "auc": 0.7913
+        },
+        {
+          "season": 2026,
+          "n": 49190,
+          "goals": 3672,
+          "xg_sum": 3664.14,
+          "goal_rate": 0.0746,
+          "mean_xg": 0.0745,
+          "ratio": 1.0021,
+          "se_ratio": 0.015,
+          "z": 0.14324896633487033,
+          "auc": 0.7893
+        }
+      ],
+      "max_abs_season_z": 1.2318279163233692
+    },
+    "5v5": {
+      "new": {
+        "n": 1469729,
+        "logloss": 0.18896146002700331,
+        "auc": 0.7881578942879606,
+        "goals_per_xg": 0.996005672052575
+      },
+      "per_season_calibration": [
+        {
+          "season": 2009,
+          "n": 81223,
+          "goals": 4762,
+          "xg_sum": 4685.28,
+          "goal_rate": 0.0586,
+          "mean_xg": 0.0577,
+          "ratio": 1.0164,
+          "se_ratio": 0.0135,
+          "z": 1.2089709803915425,
+          "auc": 0.7812
+        },
+        {
+          "season": 2010,
+          "n": 83702,
+          "goals": 4745,
+          "xg_sum": 4738.01,
+          "goal_rate": 0.0567,
+          "mean_xg": 0.0566,
+          "ratio": 1.0015,
+          "se_ratio": 0.0135,
+          "z": 0.10957998654847226,
+          "auc": 0.7931
+        },
+        {
+          "season": 2011,
+          "n": 82830,
+          "goals": 4661,
+          "xg_sum": 4682.16,
+          "goal_rate": 0.0563,
+          "mean_xg": 0.0565,
+          "ratio": 0.9955,
+          "se_ratio": 0.0136,
+          "z": -0.33349067793810067,
+          "auc": 0.79
+        },
+        {
+          "season": 2012,
+          "n": 50929,
+          "goals": 2863,
+          "xg_sum": 2858.35,
+          "goal_rate": 0.0562,
+          "mean_xg": 0.0561,
+          "ratio": 1.0016,
+          "se_ratio": 0.0174,
+          "z": 0.09348824518148843,
+          "auc": 0.7841
+        },
+        {
+          "season": 2013,
+          "n": 84048,
+          "goals": 4719,
+          "xg_sum": 4677.37,
+          "goal_rate": 0.0561,
+          "mean_xg": 0.0557,
+          "ratio": 1.0089,
+          "se_ratio": 0.0136,
+          "z": 0.6554187952314452,
+          "auc": 0.7873
+        },
+        {
+          "season": 2014,
+          "n": 84394,
+          "goals": 4696,
+          "xg_sum": 4675.47,
+          "goal_rate": 0.0556,
+          "mean_xg": 0.0554,
+          "ratio": 1.0044,
+          "se_ratio": 0.0136,
+          "z": 0.3228443687299076,
+          "auc": 0.7864
+        },
+        {
+          "season": 2015,
+          "n": 83958,
+          "goals": 4552,
+          "xg_sum": 4632.0,
+          "goal_rate": 0.0542,
+          "mean_xg": 0.0552,
+          "ratio": 0.9827,
+          "se_ratio": 0.0137,
+          "z": -1.2622887412029065,
+          "auc": 0.7892
+        },
+        {
+          "season": 2016,
+          "n": 86162,
+          "goals": 4765,
+          "xg_sum": 4823.71,
+          "goal_rate": 0.0553,
+          "mean_xg": 0.056,
+          "ratio": 0.9878,
+          "se_ratio": 0.0134,
+          "z": -0.9084915435545949,
+          "auc": 0.7877
+        },
+        {
+          "season": 2017,
+          "n": 92374,
+          "goals": 5181,
+          "xg_sum": 5240.0,
+          "goal_rate": 0.0561,
+          "mean_xg": 0.0567,
+          "ratio": 0.9887,
+          "se_ratio": 0.0129,
+          "z": -0.8743516611522619,
+          "auc": 0.7823
+        },
+        {
+          "season": 2018,
+          "n": 92369,
+          "goals": 5379,
+          "xg_sum": 5460.38,
+          "goal_rate": 0.0582,
+          "mean_xg": 0.0591,
+          "ratio": 0.9851,
+          "se_ratio": 0.0126,
+          "z": -1.1826954972093688,
+          "auc": 0.7841
+        },
+        {
+          "season": 2019,
+          "n": 80145,
+          "goals": 4717,
+          "xg_sum": 4736.31,
+          "goal_rate": 0.0589,
+          "mean_xg": 0.0591,
+          "ratio": 0.9959,
+          "se_ratio": 0.0135,
+          "z": -0.30182280961074975,
+          "auc": 0.7894
+        },
+        {
+          "season": 2020,
+          "n": 61360,
+          "goals": 3662,
+          "xg_sum": 3649.97,
+          "goal_rate": 0.0597,
+          "mean_xg": 0.0595,
+          "ratio": 1.0033,
+          "se_ratio": 0.0154,
+          "z": 0.21408786667010904,
+          "auc": 0.7918
+        },
+        {
+          "season": 2021,
+          "n": 94331,
+          "goals": 5795,
+          "xg_sum": 5766.69,
+          "goal_rate": 0.0614,
+          "mean_xg": 0.0611,
+          "ratio": 1.0049,
+          "se_ratio": 0.0123,
+          "z": 0.4000173573817257,
+          "auc": 0.7774
+        },
+        {
+          "season": 2022,
+          "n": 93798,
+          "goals": 5744,
+          "xg_sum": 5728.5,
+          "goal_rate": 0.0612,
+          "mean_xg": 0.0611,
+          "ratio": 1.0027,
+          "se_ratio": 0.0124,
+          "z": 0.21891436516149723,
+          "auc": 0.7696
+        },
+        {
+          "season": 2023,
+          "n": 94037,
+          "goals": 5536,
+          "xg_sum": 5616.56,
+          "goal_rate": 0.0589,
+          "mean_xg": 0.0597,
+          "ratio": 0.9857,
+          "se_ratio": 0.0123,
+          "z": -1.1636215768007643,
+          "auc": 0.8026
+        },
+        {
+          "season": 2024,
+          "n": 94066,
+          "goals": 5459,
+          "xg_sum": 5562.89,
+          "goal_rate": 0.058,
+          "mean_xg": 0.0591,
+          "ratio": 0.9813,
+          "se_ratio": 0.0124,
+          "z": -1.5056457856518353,
+          "auc": 0.7996
+        },
+        {
+          "season": 2025,
+          "n": 91676,
+          "goals": 5570,
+          "xg_sum": 5606.34,
+          "goal_rate": 0.0608,
+          "mean_xg": 0.0612,
+          "ratio": 0.9935,
+          "se_ratio": 0.0124,
+          "z": -0.5240572603044293,
+          "auc": 0.7927
+        },
+        {
+          "season": 2026,
+          "n": 38327,
+          "goals": 2415,
+          "xg_sum": 2422.77,
+          "goal_rate": 0.063,
+          "mean_xg": 0.0632,
+          "ratio": 0.9968,
+          "se_ratio": 0.0188,
+          "z": -0.17089626633478358,
+          "auc": 0.7907
+        }
+      ],
+      "max_abs_season_z": 1.5056457856518353,
+      "first_generation": {
+        "n": 309401,
+        "games": 4734,
+        "logloss": 0.19164463880215515,
+        "new_logloss": 0.18979015539136815,
+        "difference": -0.0018544834107869894,
+        "se": 0.00012093763520133871
+      }
+    },
+    "st": {
+      "new": {
+        "n": 415291,
+        "logloss": 0.27708443883766976,
+        "auc": 0.7657634220571247,
+        "goals_per_xg": 1.005963809640365
+      },
+      "per_season_calibration": [
+        {
+          "season": 2009,
+          "n": 27497,
+          "goals": 2446,
+          "xg_sum": 2489.98,
+          "goal_rate": 0.089,
+          "mean_xg": 0.0906,
+          "ratio": 0.9823,
+          "se_ratio": 0.0179,
+          "z": -0.9872263327920612,
+          "auc": 0.7575
+        },
+        {
+          "season": 2010,
+          "n": 26299,
+          "goals": 2393,
+          "xg_sum": 2399.77,
+          "goal_rate": 0.091,
+          "mean_xg": 0.0912,
+          "ratio": 0.9972,
+          "se_ratio": 0.0182,
+          "z": -0.1554754865956441,
+          "auc": 0.7609
+        },
+        {
+          "season": 2011,
+          "n": 24572,
+          "goals": 2219,
+          "xg_sum": 2235.92,
+          "goal_rate": 0.0903,
+          "mean_xg": 0.091,
+          "ratio": 0.9924,
+          "se_ratio": 0.0188,
+          "z": -0.40276686166388365,
+          "auc": 0.7757
+        },
+        {
+          "season": 2012,
+          "n": 14301,
+          "goals": 1342,
+          "xg_sum": 1306.61,
+          "goal_rate": 0.0938,
+          "mean_xg": 0.0914,
+          "ratio": 1.0271,
+          "se_ratio": 0.0246,
+          "z": 1.1033582044326695,
+          "auc": 0.7667
+        },
+        {
+          "season": 2013,
+          "n": 25192,
+          "goals": 2287,
+          "xg_sum": 2298.18,
+          "goal_rate": 0.0908,
+          "mean_xg": 0.0912,
+          "ratio": 0.9951,
+          "se_ratio": 0.0185,
+          "z": -0.2626792055422888,
+          "auc": 0.7673
+        },
+        {
+          "season": 2014,
+          "n": 23941,
+          "goals": 2221,
+          "xg_sum": 2242.81,
+          "goal_rate": 0.0928,
+          "mean_xg": 0.0937,
+          "ratio": 0.9903,
+          "se_ratio": 0.0186,
+          "z": -0.5231490904676367,
+          "auc": 0.769
+        },
+        {
+          "season": 2015,
+          "n": 24144,
+          "goals": 2424,
+          "xg_sum": 2368.09,
+          "goal_rate": 0.1004,
+          "mean_xg": 0.0981,
+          "ratio": 1.0236,
+          "se_ratio": 0.018,
+          "z": 1.3119973833429093,
+          "auc": 0.7656
+        },
+        {
+          "season": 2016,
+          "n": 23372,
+          "goals": 2308,
+          "xg_sum": 2278.42,
+          "goal_rate": 0.0988,
+          "mean_xg": 0.0975,
+          "ratio": 1.013,
+          "se_ratio": 0.0185,
+          "z": 0.7030012275897701,
+          "auc": 0.7632
+        },
+        {
+          "season": 2017,
+          "n": 25783,
+          "goals": 2669,
+          "xg_sum": 2580.08,
+          "goal_rate": 0.1035,
+          "mean_xg": 0.1001,
+          "ratio": 1.0345,
+          "se_ratio": 0.0173,
+          "z": 1.994927565139392,
+          "auc": 0.7597
+        },
+        {
+          "season": 2018,
+          "n": 23946,
+          "goals": 2596,
+          "xg_sum": 2489.16,
+          "goal_rate": 0.1084,
+          "mean_xg": 0.1039,
+          "ratio": 1.0429,
+          "se_ratio": 0.0175,
+          "z": 2.4583342294533583,
+          "auc": 0.7511
+        },
+        {
+          "season": 2019,
+          "n": 22321,
+          "goals": 2309,
+          "xg_sum": 2317.34,
+          "goal_rate": 0.1034,
+          "mean_xg": 0.1038,
+          "ratio": 0.9964,
+          "se_ratio": 0.018,
+          "z": -0.19954441890308777,
+          "auc": 0.7697
+        },
+        {
+          "season": 2020,
+          "n": 15996,
+          "goals": 1738,
+          "xg_sum": 1695.51,
+          "goal_rate": 0.1087,
+          "mean_xg": 0.106,
+          "ratio": 1.0251,
+          "se_ratio": 0.0212,
+          "z": 1.1847751971804588,
+          "auc": 0.7706
+        },
+        {
+          "season": 2021,
+          "n": 25282,
+          "goals": 2778,
+          "xg_sum": 2822.57,
+          "goal_rate": 0.1099,
+          "mean_xg": 0.1116,
+          "ratio": 0.9842,
+          "se_ratio": 0.0163,
+          "z": -0.9689872345951803,
+          "auc": 0.7643
+        },
+        {
+          "season": 2022,
+          "n": 26131,
+          "goals": 2897,
+          "xg_sum": 2915.95,
+          "goal_rate": 0.1109,
+          "mean_xg": 0.1116,
+          "ratio": 0.9935,
+          "se_ratio": 0.0163,
+          "z": -0.39866644723373984,
+          "auc": 0.7507
+        },
+        {
+          "season": 2023,
+          "n": 26266,
+          "goals": 2838,
+          "xg_sum": 2816.18,
+          "goal_rate": 0.108,
+          "mean_xg": 0.1072,
+          "ratio": 1.0077,
+          "se_ratio": 0.0164,
+          "z": 0.47368468616506065,
+          "auc": 0.7713
+        },
+        {
+          "season": 2024,
+          "n": 23857,
+          "goals": 2765,
+          "xg_sum": 2672.05,
+          "goal_rate": 0.1159,
+          "mean_xg": 0.112,
+          "ratio": 1.0348,
+          "se_ratio": 0.0166,
+          "z": 2.095655872817223,
+          "auc": 0.7766
+        },
+        {
+          "season": 2025,
+          "n": 25528,
+          "goals": 2790,
+          "xg_sum": 2856.36,
+          "goal_rate": 0.1093,
+          "mean_xg": 0.1119,
+          "ratio": 0.9768,
+          "se_ratio": 0.0162,
+          "z": -1.4337512816540716,
+          "auc": 0.7639
+        },
+        {
+          "season": 2026,
+          "n": 10863,
+          "goals": 1257,
+          "xg_sum": 1241.38,
+          "goal_rate": 0.1157,
+          "mean_xg": 0.1143,
+          "ratio": 1.0126,
+          "se_ratio": 0.0247,
+          "z": 0.5084940837704699,
+          "auc": 0.758
+        }
+      ],
+      "max_abs_season_z": 2.4583342294533583,
+      "first_generation": {
+        "n": 86987,
+        "games": 4732,
+        "logloss": 0.27853905011999647,
+        "new_logloss": 0.27534064090352633,
+        "difference": -0.003198409216470106,
+        "se": 0.00031557429584577447
+      }
+    }
+  },
+  "files": {
+    "xg_v2_goal_early.json": "32188e8c9fc3d08492493830529fd926e2ef6fb50fbc0a59acb298d24f85200c",
+    "xg_v2_goal_recent.json": "34785404fd47a24d0d3e291461c5e81979edfae08a1290d47b5af13833fadafe",
+    "xg_v2_outcome_early.json": "17d621dfc57afa5daa5bd492674121a2f1b27d3cef7e97720e5093596d9693ca",
+    "xg_v2_outcome_recent.json": "c926762b5105e2619283dc48fed9488335ac0b2ef5f5d2cf8a9e40fbbf8623ed",
+    "xg_v2_on_goal_early.json": "1aaafe4a0ed2674867b70b920209a50bf480819b542c35891d337a97fdad2ac9",
+    "xg_v2_on_goal_recent.json": "5630ed23d2d86ae8a0071436bc2acd2c219f2163bdad8753ba0b2aecb1c5e8a6"
+  }
+}
