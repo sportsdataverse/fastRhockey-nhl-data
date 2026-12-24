@@ -8,6 +8,7 @@ snapshot as of that date and never a later one, and that the manifest lands afte
 import datetime as dt
 import importlib
 import json
+import subprocess
 
 import polars as pl
 import pytest
@@ -62,6 +63,9 @@ class _Calls(list):
 class _Inputs:
     """SeasonInputs stand-in: a three-date schedule and a skater box."""
 
+    def forget(self, season):
+        """Nothing is kept per season here."""
+
     def __init__(self):
         self.frames = {
             "schedule": pl.DataFrame(
@@ -74,6 +78,7 @@ class _Inputs:
                 }
             ),
             "skater_box": pl.DataFrame({"game_id": [1, 2]}),
+            "rosters": pl.DataFrame({"r": [1]}),
             "pbp": pl.DataFrame({"x": [1]}),
         }
 
@@ -289,9 +294,11 @@ def test_build_impact_builds_every_impact_tag(fake_impact):
     inputs = _Inputs()
     inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
     frames = ap.build_impact(2024, inputs, set(IMPACT))
-    assert sorted(fake_impact) == sorted(IMPACT)
+    assert sorted(fake_impact) == sorted([*IMPACT, "nhl_unit_ratings"])  # the lines, then the pairs
     for t in IMPACT:
-        assert frames[t].height == 1 and frames[t]["fn"][0] == t and frames[t]["season"][0] == 2024
+        assert frames[t]["fn"][0] == t and frames[t]["season"][0] == 2024
+        assert frames[t].height == (2 if t == "nhl_unit_ratings" else 1)
+    assert frames["nhl_unit_ratings"]["unit_type"].to_list() == ["forward_line", "defense_pair"]
     assert {a.tag for a in ap.ANALYTICS if a.family == "impact" and not a.blocked} == set(IMPACT)
     with pytest.raises(ValueError, match="no impact builder"):
         ap.build_impact(2024, inputs, {"nhl_nope"})
@@ -313,6 +320,7 @@ def test_the_impact_tables_share_one_scoring_one_set_of_stints_and_one_rapm(fake
     v2 = xg_model == "v2"  # v2 reads the committed boosters and the rosters; v1 the release's, and neither
     assert seen["score"]["model_dir"] == (ap.MODEL_DIR if v2 else None)
     assert (seen["score"]["players"] is inputs.frames["rosters"]) == v2
+    assert seen["nhl_unit_ratings"][1]["players"] is inputs.frames["rosters"]  # real lines need the positions
 
 
 def test_a_table_built_alone_asks_for_nothing_it_does_not_need(fake_impact):
@@ -325,11 +333,53 @@ def test_a_table_built_alone_asks_for_nothing_it_does_not_need(fake_impact):
 
 def test_the_shot_model_is_named_from_its_own_manifest(monkeypatch):
     meta = json.loads((ap.MODEL_DIR / "xg_v2_meta.json").read_text(encoding="utf-8"))
-    assert ap.shot_model_label("v2") == f"v2 {meta['version']}"
+    assert ap.shot_model_files("v2") == (ap.MODEL_DIR, f"v2 {meta['version']}")
     # the committed v1 file names none, so a build that reads it says so instead of publishing unlabeled
     monkeypatch.setattr(importlib.import_module("sportsdataverse.nhl.nhl_xg"), "ensure_xg_models", lambda d: d)
     with pytest.raises(ValueError, match="names no version"):
-        ap.shot_model_label("v1", ap.MODEL_DIR)
+        ap.shot_model_files("v1", ap.MODEL_DIR)
+
+
+def test_every_season_scores_with_the_files_the_label_was_read_from(fake_impact, tmp_path, monkeypatch):
+    """The release can change during a long build, so it is asked once and not for each season."""
+    files, asked = tmp_path / "models", []
+    files.mkdir()
+    (files / "xg_model_meta.json").write_text('{"version": "A"}', encoding="utf-8")
+    monkeypatch.setattr(
+        importlib.import_module("sportsdataverse.nhl.nhl_xg"), "ensure_xg_models", lambda d: asked.append(d) or files
+    )
+    monkeypatch.setattr(ap, "check_sdv_py_pin", lambda: None)
+    monkeypatch.setattr(ap, "check_frame", lambda *a, **k: None)
+    inputs, used = _Inputs(), []
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    build_impact = ap.build_impact
+    monkeypatch.setattr(ap, "build_impact", lambda *a, **k: used.append(k["model_dir"]) or build_impact(*a, **k))
+    ap.build([2023, 2024], {"nhl_goalie_gsax"}, tmp_path, inputs=inputs, log=lambda *_: None)
+    assert asked == [None] and used == [files, files]
+    built = pl.read_parquet_metadata(ap.asset_path(tmp_path, "nhl_goalie_gsax", 2024, "parquet"))
+    assert built["xg_model"] == "v1 A"
+
+
+def test_a_manifest_that_cannot_be_read_stops_the_upload(tmp_path, gh, monkeypatch):
+    """Read as "no manifest", it would lose the other seasons and let two shot models onto one release."""
+    tag = "nhl_team_ratings"
+    _built(tmp_path, tag, 2023)
+    ap.upload_tag(tmp_path, tag, [2023])
+    _built(tmp_path, tag, 2024)
+    before, fake = dict(gh["remote"]), publish._gh
+
+    def down(args):
+        if args[:2] == ["release", "download"]:
+            raise subprocess.CalledProcessError(1, args)
+        return fake(args)
+
+    monkeypatch.setattr(publish, "_gh", down)
+    with pytest.raises(subprocess.CalledProcessError):
+        ap.upload_tag(tmp_path, tag, [2024])
+    assert gh["remote"] == before
+    # files and no manifest: a run that stopped before its last upload can be finished
+    del gh["remote"][f"{tag}_manifest.json"]
+    assert ap.upload_tag(tmp_path, tag, [2024])[-1] == f"{tag}_manifest.json"
 
 
 def test_the_manifest_names_each_seasons_shot_model_and_refuses_two(tmp_path):
@@ -384,6 +434,7 @@ def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypat
     inputs = _Inputs()
     inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
     monkeypatch.setattr(ap, "check_sdv_py_pin", lambda: None)
+    monkeypatch.setattr(ap, "shot_model_files", lambda *_: (tmp_path, "v1 A"))  # the release is not asked in a test
     rapm = importlib.import_module("sportsdataverse.nhl.nhl_rapm")
     monkeypatch.setattr(
         rapm, "nhl_skater_rapm", lambda pbp, shifts, **_: pl.DataFrame({"player_id": [1], "v": [float("nan")]})

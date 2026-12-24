@@ -195,18 +195,24 @@ def _with_season(df: pl.DataFrame, season: int) -> pl.DataFrame:
     return df.select(pl.lit(season, dtype=pl.Int64).alias("season"), pl.all())
 
 
-def shot_model_label(xg_model: str, model_dir: Path | None = None) -> str:
-    """``"v2 2026-12-24"``: the shot model and the version its own manifest names, for the build's files."""
+def shot_model_files(xg_model: str, model_dir: Path | None = None) -> tuple[Path, str]:
+    """The shot model's directory and its label, ``"v2 2026-12-24"``: the version its own manifest names.
+
+    Every season of a build scores from this directory. Without one, sdv-py asks the release again for
+    each season, so a release that changed during a long build would mix two models under one label.
+    """
     from sportsdataverse.nhl.nhl_xg import ensure_xg_models
 
     if xg_model == "v2":
-        meta = (model_dir or MODEL_DIR) / "xg_v2_meta.json"
+        files = model_dir or MODEL_DIR
+        meta = files / "xg_v2_meta.json"
     else:
-        meta = ensure_xg_models(model_dir) / "xg_model_meta.json"
+        files = ensure_xg_models(model_dir)
+        meta = files / "xg_model_meta.json"
     version = json.loads(meta.read_text(encoding="utf-8")).get("version")
     if not version:  # the committed v1 file has none: only the released manifest names its version
         raise ValueError(f"{meta} names no version, so the build could not say which model scored it")
-    return f"{xg_model} {version}"
+    return files, f"{xg_model} {version}"
 
 
 def build_impact(
@@ -247,7 +253,14 @@ def build_impact(
         if "nhl_skater_rapm" in tags:
             out["nhl_skater_rapm"] = rapm
         if "nhl_unit_ratings" in tags:
-            out["nhl_unit_ratings"] = nhl_unit_ratings(scored, shifts, _rapm=rapm, **shared)
+            players = inputs.get("rosters", season)  # who is a forward, and the names
+            units = [
+                nhl_unit_ratings(scored, shifts, unit_type=t, players=players, _rapm=rapm, **shared).with_columns(
+                    unit_type=pl.lit(t)
+                )
+                for t in ("forward_line", "defense_pair")
+            ]
+            out["nhl_unit_ratings"] = pl.concat(units).select("unit_type", pl.exclude("unit_type"))
         if "nhl_skater_war" in tags:
             out["nhl_skater_war"] = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
     if "nhl_special_teams_value" in tags:
@@ -281,9 +294,9 @@ def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
 
 
 #: Row floors for a completed season, 40% of the 2024 build (gsax 98, special teams 923, RAPM 1,008,
-#: WAR 1,010; acc0233-nhl-an4 on 2026-12-13; units 16,185, forward trios with 20 minutes together at
-#: 5v5, 2026-12-24). Units fall faster than games: the 48 games of 2013 give 9,855 and the 56 of
-#: 2021 give 11,312, so 6,400 holds. The skater tables keep every skater with ice time
+#: WAR 1,010; acc0233-nhl-an4 on 2026-12-13; units 2,080, 1,277 forward lines and 803 pairs with 20
+#: minutes together at 5v5, 2026-12-24). The short seasons hold too: 1,344 units in the 48 games of
+#: 2013 and 1,604 in the 56 of 2021. The skater tables keep every skater with ice time
 #: (~900 even in 2013). Pregame tables are per game and keep only the 0-row allowance. A floor
 #: raised later also blocks re-uploading an older season that sits under it.
 MIN_ROWS: dict[str, int] = {
@@ -291,7 +304,7 @@ MIN_ROWS: dict[str, int] = {
     "nhl_special_teams_value": 370,
     "nhl_skater_rapm": 400,
     "nhl_skater_war": 400,
-    "nhl_unit_ratings": 6400,
+    "nhl_unit_ratings": 830,
 }
 
 
@@ -408,7 +421,7 @@ def write_tag_season(
 ) -> list[Path]:
     """Write ``{tag}_{season}.{rds,csv,parquet}``; an empty frame writes nothing.
 
-    ``xg_model`` (``shot_model_label``) goes into the parquet's file metadata, so a later
+    ``xg_model`` (the ``shot_model_files`` label) goes into the parquet's file metadata, so a later
     ``--no-build --upload`` still knows which shot model the season was built with. An empty frame
     also removes the season's files from an earlier build, so a stale file can never be uploaded as
     this build's result.
@@ -448,7 +461,9 @@ def build(
         check_sdv_py_pin()
     inputs = inputs or SeasonInputs()
     stamped_at = datetime.now(timezone.utc)
-    label = shot_model_label(xg_model, model_dir) if any(BY_TAG[t].family == "impact" for t in tags) else None
+    label = None
+    if any(BY_TAG[t].family == "impact" for t in tags):
+        model_dir, label = shot_model_files(xg_model, model_dir)
     report: dict[str, dict[int, int | str]] = {t: {} for t in sorted(tags)}
     for season in seasons:
         for family in FAMILIES:
@@ -488,14 +503,9 @@ def manifest_name(tag: str) -> str:
 
 
 def _remote_manifest(tag: str, repo: str) -> dict:
-    """The manifest currently on the release (``{}`` when there is none)."""
-    try:
-        raw = publish._gh(
-            ["release", "download", tag, "--repo", repo, "--pattern", manifest_name(tag), "--output", "-"]
-        )
-    except subprocess.CalledProcessError:
-        return {}
-    return json.loads(raw) if raw.strip() else {}
+    """The manifest on the release. A failed download raises: read as "none", it would drop the other seasons."""
+    raw = publish._gh(["release", "download", tag, "--repo", repo, "--pattern", manifest_name(tag), "--output", "-"])
+    return json.loads(raw)
 
 
 def _sdv_py_source() -> str:
@@ -580,7 +590,8 @@ def upload_tag(
     if not files:
         print(f"{tag}: nothing changed")
         return []
-    previous = _remote_manifest(tag, repo) if remote else {}
+    # a release can hold files and no manifest: a run that stopped before its last upload
+    previous = _remote_manifest(tag, repo) if manifest_name(tag) in (remote or {}) else {}
     manifest = write_manifest(out, tag, changed, previous, source=_sdv_py_source(), producer=_producer_source())
     todo = [*files, manifest]
     if dry_run:
