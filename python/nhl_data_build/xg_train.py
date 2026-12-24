@@ -274,13 +274,13 @@ def _grouped_split(df: pl.DataFrame, rng: np.random.Generator, frac: float = 0.8
 
 
 def _rank_auc(pred: np.ndarray, actual: np.ndarray) -> float:
-    """Rank-based AUC (port of build_xg_model.R's .calc_auc; exact for continuous preds)."""
+    """Rank-based AUC (build_xg_model.R's .calc_auc, with a tie counted as half)."""
     actual = np.asarray(actual)
     n1, n0 = float((actual == 1).sum()), float((actual == 0).sum())
     if n1 == 0 or n0 == 0:
         return float("nan")
-    ranks = np.empty(len(pred), dtype=float)
-    ranks[np.argsort(pred, kind="mergesort")] = np.arange(1, len(pred) + 1)
+    _, value, count = np.unique(pred, return_inverse=True, return_counts=True)
+    ranks = (np.cumsum(count) - (count - 1) / 2)[value]
     return float((ranks[actual == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 

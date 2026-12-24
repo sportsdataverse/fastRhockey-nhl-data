@@ -134,6 +134,8 @@ def penalty_shot_rate(pbp: pl.DataFrame) -> float:
 
     shootout = (pl.col("period_type") == "SHOOTOUT").fill_null(False)
     taken = pbp.filter(pl.col("event_type").is_in(["SHOT", "MISSED_SHOT", "GOAL"]) & (shootout | _penalty_shot()))
+    if taken.is_empty():
+        raise ValueError("no penalty shot or shootout attempt in the play-by-play: the model needs their goal rate")
     return (taken["event_type"] == "GOAL").mean()
 
 
@@ -199,6 +201,7 @@ def train(
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     split = json.loads((Path(model_dir) / "xg_model_split.json").read_text(encoding="utf-8"))
+    penalty_shot = penalty_shot_rate(pl.concat([p for p, _ in seasons.values()], how="diagonal_relaxed"))
     frames = {s: training_frame(p, r, model_dir) for s, (p, r) in seasons.items()}
     info: dict = {}
     scored = []
@@ -224,7 +227,7 @@ def train(
                 info[era][part]["auc"] = _rank_auc(oof, y)
     trained_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     meta = {
-        "xg_model_ps": round(penalty_shot_rate(pl.concat([p for p, _ in seasons.values()], how="diagonal_relaxed")), 7),
+        "xg_model_ps": round(penalty_shot, 7),
         "version": trained_at[:10],
         "trained_at": trained_at,
         "recent_from": RECENT_FROM,

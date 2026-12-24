@@ -16,6 +16,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
@@ -63,6 +64,12 @@ def _sdv_py() -> str:
     return vcs.get("commit_id") or dist.version
 
 
+def _first_generation(models: Path) -> str:
+    """Digest of the boosters to beat and of their training split: a retrain of either calls for a new comparison."""
+    names = ("xg_model_5v5.json", "xg_model_st.json", "xg_model_split.json")
+    return hashlib.sha256(b"".join(hashlib.sha256((models / n).read_bytes()).digest() for n in names)).hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     from nhl_data_build._stage import REPO_ROOT, run_stage
     from nhl_data_build.xg_v2_train import BOOSTERS, META_FILE
@@ -88,7 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         suite="nhl_data_build",
         force=args.force,
         config={
-            "model": "xg_v2", "pbp": args.pbp, "players": args.players, "quick": args.quick, "sdv_py": _sdv_py()
+            "model": "xg_v2", "pbp": args.pbp, "players": args.players, "quick": args.quick, "sdv_py": _sdv_py(),
+            "first_generation": _first_generation(REPO_ROOT / "models"),
         },  # fmt: skip
         artifacts=[Path(args.out) / n for n in (*BOOSTERS, META_FILE)],
         train=train,

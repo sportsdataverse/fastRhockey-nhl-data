@@ -243,6 +243,8 @@ def main(argv: list[str] | None = None) -> int:
         help="the xG set, the model constants, both (all), or the second-generation shot model (never in all)",
     )
     args = ap.parse_args(argv)
+    if args.upload and Path(args.models).resolve() != (REPO_ROOT / "models").resolve():
+        ap.error("--upload takes the committed models/ only: the manifest names this checkout's commit as their source")
     out = Path(args.out)
     sets = []
     if args.only in ("all", "xg"):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ import numpy as np
 import polars as pl
 import pytest
 from nhl_data_build import xg_publish
+from nhl_data_build.xg_train import _rank_auc
 from nhl_data_build.xg_v2_train import (
     _HAND,
     BOOSTERS,
@@ -84,6 +86,20 @@ def test_publishing_it_takes_an_explicit_ask(tmp_path, monkeypatch):
     assert not list((tmp_path / "xg").glob("xg_v2*"))
     assert xg_publish.main(["--only", "xg_v2", "--out", str(tmp_path / "v2")]) == 0
     assert {p.name for p in (tmp_path / "v2").iterdir()} == {*BOOSTERS, META_FILE}
+
+
+def test_only_the_committed_models_can_be_uploaded(tmp_path, monkeypatch, capsys):
+    """A candidate that failed its gates hashes as its manifest says, but the commit named beside it never held it."""
+    monkeypatch.setattr(xg_publish, "_source", lambda: "test@0")
+    sent = []
+    monkeypatch.setattr(xg_publish, "upload_v2", lambda out, manifest: sent.append(out) or 0)
+    candidate = shutil.copytree(MODELS, tmp_path / "candidate")
+    asked = ["--only", "xg_v2", "--out", str(tmp_path / "out"), "--upload"]
+    with pytest.raises(SystemExit):
+        xg_publish.main([*asked, "--models", str(candidate)])
+    assert "committed models/ only" in capsys.readouterr().err and sent == []
+    assert xg_publish.main([*asked, "--models", str(MODELS)]) == 0
+    assert sent == [tmp_path / "out"]
 
 
 def test_a_manifest_from_another_fit_is_refused(tmp_path):
@@ -229,6 +245,30 @@ def test_the_penalty_shot_rate_counts_shootouts_and_penalty_shots_only():
     assert penalty_shot_rate(shots) == pytest.approx(4 / 11)
 
 
+def test_training_stops_before_it_fits_when_no_penalty_shot_was_taken(tmp_path):
+    pbp, players = _real_game()
+    with pytest.raises(ValueError, match="no penalty shot"):
+        train({2023: (pbp, players), 2024: (pbp, players)}, tmp_path / "out", model_dir=MODELS, quick=True)
+    assert not list((tmp_path / "out").iterdir())
+
+
+def test_a_tie_counts_as_half_whatever_the_order():
+    assert _rank_auc(np.array([0.5] * 4), np.array([0, 0, 1, 1])) == 0.5
+    assert _rank_auc(np.array([0.5] * 4), np.array([1, 1, 0, 0])) == 0.5
+    assert _rank_auc(np.array([0.1, 0.4, 0.4, 0.8]), np.array([0, 0, 1, 1])) == 0.875
+
+
+def test_a_retrained_first_generation_calls_for_a_new_comparison(tmp_path):
+    models = shutil.copytree(MODELS, tmp_path / "models")
+    before = stage._first_generation(models)
+    assert before == stage._first_generation(MODELS)
+    seen = {before}
+    for name in ("xg_model_5v5.json", "xg_model_st.json", "xg_model_split.json"):
+        (models / name).write_bytes((models / name).read_bytes() + b"\n")
+        seen.add(stage._first_generation(models))
+    assert len(seen) == 4
+
+
 @pytest.mark.parametrize(
     ("record", "expected"),
     [('{"url": "u", "vcs_info": {"vcs": "git", "commit_id": "abc123"}}', "abc123"), ('{"url": "u"}', "1.2.3"), (None, "1.2.3")],
@@ -240,3 +280,4 @@ def test_the_fingerprint_names_the_sportsdataverse_commit(monkeypatch, record, e
     monkeypatch.setattr("nhl_data_build._stage.run_stage", lambda **kwargs: asked.update(kwargs) or 0)
     assert stage.main([]) == 0
     assert asked["config"]["sdv_py"] == expected
+    assert asked["config"]["first_generation"] == stage._first_generation(MODELS)
