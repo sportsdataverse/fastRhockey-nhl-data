@@ -17,7 +17,7 @@ stages' default glob) now holds **18 seasons 2009-10 → 2026-27, one season per
 (`play_by_play_2010` … `_2027`, named by END year; `corpus_seasons` in the committed
 `xg_model_meta.json` lists them). The 2026-09-02 state — 2014-15 absent here, 2013-14 absent and
 2018-19 doubled in `nhl/pbp/full/` from a start-year/end-year naming split — was repaired by the
-producer before the 2026-11-12 retrain; `nhl/pbp/full/parquet/` now names 2010 … 2026 by end year.
+producer before the 2026-11-12 retrain; `nhl/pbp/full/` was removed on 2026-12-15 (6214fdf).
 
 Two trainers, one recipe: `R/build_xg_model.R`
 (the 2026-04 boosters) and its port

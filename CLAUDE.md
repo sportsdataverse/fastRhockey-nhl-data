@@ -85,9 +85,6 @@ Other R scripts in `R/`:
 # One-time bootstrap: create release tags on sportsdataverse-data
 Rscript R/0000_create_fastRhockey_releases_init.R
 
-# One-time backfill: push pre-existing data into the new release tags
-Rscript R/0001_push_existing_release_data.R
-
 # xG model retraining (rare; consumed by fastRhockey::helper_nhl_calculate_xg)
 Rscript R/build_xg_model.R
 
@@ -105,7 +102,6 @@ repo's normal flow.
 R/
   nhl_data_creation.R                # Main compile driver (one season -> 15 datasets)
   0000_create_fastRhockey_releases_init.R   # Bootstrap release tags
-  0001_push_existing_release_data.R         # Backfill historical seasons into releases
   build_xg_model.R                   # Retrain XGBoost xG models -> models/
   compress_pbp_data.R                # Re-compress legacy PBP files
 scripts/
