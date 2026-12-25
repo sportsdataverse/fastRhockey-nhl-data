@@ -39,6 +39,7 @@ suppressPackageStartupMessages({
     library(dplyr)
     library(tidyr)
     library(purrr)
+    library(arrow)
     library(stringr)
     library(glue)
     library(xgboost, exclude = "slice")
@@ -56,20 +57,20 @@ for (d in c("models", "data", "figures")) {
 
 message(glue("{Sys.time()}: Loading PBP data..."))
 
-rds_dir <- Sys.getenv("NHL_PBP_RDS_DIR", "nhl/pbp/full/rds")
-if (!dir.exists(rds_dir)) {
-    stop("PBP data directory not found: ", rds_dir, call. = FALSE)
+# The committed season files, one parquet per END year: the same files the python trainer reads.
+pbp_dir <- Sys.getenv("NHL_PBP_DIR", "nhl/pbp/parquet")
+pbp_files <- list.files(pbp_dir, pattern = "\\.parquet$", full.names = TRUE)
+if (length(pbp_files) == 0) {
+    stop("No play-by-play parquet files in: ", pbp_dir, call. = FALSE)
 }
+message(glue("  Found {length(pbp_files)} season files in {pbp_dir}"))
 
-rds_files <- list.files(rds_dir, pattern = "\\.rds$", full.names = TRUE)
-message(glue("  Found {length(rds_files)} season files in {rds_dir}"))
-
-pbp_all <- purrr::map_dfr(rds_files, function(f) {
+pbp_all <- purrr::map_dfr(pbp_files, function(f) {
     message(glue("  Loading {basename(f)}..."))
-    df <- readRDS(f)
+    df <- arrow::read_parquet(f)
 
     # --- Column name harmonisation ---
-    # fastRhockey-nhl-data RDS files may use either hockeyR names
+    # fastRhockey-nhl-data season files may use either hockeyR names
     # (event_team, home_name, away_name) or new-API names
     # (event_team_abbr, home_abbr, away_abbr, home_team_abbr, etc.)
     # Standardise to: event_team, home_team, away_team

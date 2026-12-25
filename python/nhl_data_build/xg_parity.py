@@ -13,7 +13,7 @@ stages' own default glob (1,724,290 5v5 rows / 349,232 ST): overall goals/ΣxG *
 Dropping ``MISSED_SHOT`` from the same corpus moves those to **1.0618** / **1.0777**, and
 to 0.99-1.02 for each individual season 2009-10 … 2023-24 — which is what identifies the
 champions' training corpus as one that carried no missed shots for those seasons. (The R
-trainer reads ``nhl/pbp/full/parquet`` instead, which gives the same picture at 0.7676 /
+trainer read ``nhl/pbp/full/parquet`` until its removal on 2026-12-15, which gives the same picture at 0.7676 /
 0.7616 -- the two directories are NOT the same corpus; see ``models/REGISTRY.md``.)
 The R and python feature recipes themselves were proved identical on real games
 (0 row difference, 0 value difference on 32 of 33 shared features), so this is an

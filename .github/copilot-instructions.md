@@ -76,9 +76,8 @@ Maintained R equivalent (dispatch-only, no cron -- kept in parity with Python):
 ```sh
 bash scripts/daily_nhl_R_processor.sh -s 2026 -e 2026
 Rscript R/nhl_data_creation.R -s 2026
-# one-time bootstraps, already run:
+# one-time bootstrap, already run:
 Rscript R/0000_create_fastRhockey_releases_init.R
-Rscript R/0001_push_existing_release_data.R
 ```
 
 `-s` / `-e` are the **end year** of the season (`2026` = 2025-26). All

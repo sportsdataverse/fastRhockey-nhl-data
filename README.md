@@ -64,7 +64,6 @@ flowchart TB;
 fastRhockey-nhl-data/
 ├── R/   # R pipeline stages and publish toolchain
 │   ├── 0000_create_fastRhockey_releases_init.R
-│   ├── 0001_push_existing_release_data.R
 │   ├── build_xg_model.R
 │   ├── compress_pbp_data.R
 │   ├── nhl_data_creation.R
@@ -293,8 +292,8 @@ The play-by-play data used to train this model comes from the
 [fastRhockey-nhl-data](https://github.com/sportsdataverse/fastRhockey-nhl-data)
 repository, originally sourced via the
 [fastRhockey](https://github.com/sportsdataverse/fastRhockey) R package
-(Gilani 2022). The data is stored as `.rds` files in
-`nhl/pbp/full/rds/`.
+(Gilani 2022). The data is stored as parquet files in
+`nhl/pbp/parquet/`, one per season, named by end year.
 
 ``` r
 suppressPackageStartupMessages({
@@ -305,23 +304,22 @@ suppressPackageStartupMessages({
     library(readr)
     library(purrr)
     library(scales)
+    library(arrow)
 })
 
-# Load all 16 seasons of PBP data
-rds_dir <- "nhl/pbp/full/rds"
-rds_files <- list.files(rds_dir, pattern = "\\.rds$", full.names = TRUE)
+# Load every season of PBP data (one parquet per END year)
+pbp_dir <- "nhl/pbp/parquet"
+pbp_files <- list.files(pbp_dir, pattern = "\\.parquet$", full.names = TRUE)
 
 # Read all files into a list, then harmonise column types before binding.
 # The old API (2010-2022) and new API (2023+) store some columns as different
 # types (e.g. season: integer vs character, game_date: Date vs character).
 # bind_rows handles integer↔double promotion automatically; we only need to
 # fix truly incompatible pairs (character↔integer, Date↔character).
-pbp_list <- map(rds_files, function(f) {
-    df <- readRDS(f)
+pbp_list <- map(pbp_files, function(f) {
+    df <- read_parquet(f)
     # Fix character↔integer mismatches (old API stores as character, new as integer)
-    df$season  <- as.character(df$season)
-    df$home_id <- as.character(df$home_id)
-    df$away_id <- as.character(df$away_id)
+    df$season <- as.character(df$season)
     # Strip 'glue' subclass from description (new API) so bind_rows sees plain character
     if ("description" %in% names(df)) df$description <- as.character(df$description)
     # Fix Date↔character mismatch on game_date
@@ -329,7 +327,8 @@ pbp_list <- map(rds_files, function(f) {
     # Coerce any remaining logical columns that clash with integer/numeric
     # (empty_net, for example, is logical in some files and integer in others)
     for (col in names(df)) {
-        if (is.logical(df[[col]])) df[[col]] <- as.integer(df[[col]])
+        # an all-NA column (home_on_7 before 2025) stays logical: it binds to any type
+        if (is.logical(df[[col]]) && !all(is.na(df[[col]]))) df[[col]] <- as.integer(df[[col]])
     }
     df
 })
@@ -345,13 +344,14 @@ gc()  # reclaim ~10 GB from the list
 
 ``` r
 # --- Column harmonisation across seasons ---
-# event_team (full name) and event_team_abbr exist in all seasons.
-# home_name / away_name exist everywhere; create home_team / away_team aliases
-# so that event_team == home_team comparisons work.
+# The season files name teams by abbreviation (event_team_abbr, home_abbr,
+# away_abbr); create event_team / home_team / away_team from them so that
+# event_team == home_team comparisons work.
 pbp_all <- pbp_all %>%
     mutate(
-        home_team = home_name,
-        away_team = away_name
+        event_team = event_team_abbr,
+        home_team = home_abbr,
+        away_team = away_abbr
     )
 
 # Helper to pretty-print season codes ("20102011" -> "2010-2011")
