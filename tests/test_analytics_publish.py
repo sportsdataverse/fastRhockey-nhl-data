@@ -291,7 +291,9 @@ def fake_impact(monkeypatch):
         def stub(pbp, shifts, _fn=fn, **kw):
             called.append(_fn)
             seen[_fn] = (pbp, kw)
-            return pl.DataFrame({"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "fn": [_fn]})
+            return pl.DataFrame(
+                {"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "war": [0.5], "fn": [_fn]}
+            )
 
         monkeypatch.setattr(importlib.import_module(f"sportsdataverse.nhl.{mod}"), fn, stub)
     return called
@@ -309,6 +311,18 @@ def test_build_impact_builds_every_impact_tag(fake_impact):
     assert {a.tag for a in ap.ANALYTICS if a.family == "impact" and not a.blocked} == set(IMPACT)
     with pytest.raises(ValueError, match="no impact builder"):
         ap.build_impact(2024, inputs, {"nhl_nope"})
+
+
+def test_tied_skaters_keep_one_order(fake_impact, monkeypatch):
+    """2013 has 33 skaters whose place among equals changed from one build to the next."""
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    war = pl.DataFrame({"player_id": [9, 5, 7, 3], "war": [2.0, 0.1, 0.1, 0.1]})
+    module = importlib.import_module("sportsdataverse.nhl.nhl_war")
+    for frame in (war, war.reverse()):
+        monkeypatch.setattr(module, "nhl_skater_war", lambda *a, _f=frame, **k: _f)
+        out = ap.build_impact(2024, inputs, {"nhl_skater_war"})["nhl_skater_war"]
+        assert out["player_id"].to_list() == [9, 3, 5, 7]
 
 
 @pytest.mark.parametrize("xg_model", ap.XG_MODELS)

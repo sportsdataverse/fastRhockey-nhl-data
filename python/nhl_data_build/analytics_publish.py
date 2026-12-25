@@ -263,7 +263,9 @@ def build_impact(
             ]
             out["nhl_unit_ratings"] = pl.concat(units).select("unit_type", pl.exclude("unit_type"))
         if "nhl_skater_war" in tags:
-            out["nhl_skater_war"] = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
+            war = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
+            # tied skaters come back in any order, and a reordered file would upload as a change
+            out["nhl_skater_war"] = war.sort(["war", "player_id"], descending=[True, False])
     if "nhl_special_teams_value" in tags:
         out["nhl_special_teams_value"] = nhl_special_teams_value(scored, shifts, **shared)
     return {t: _with_season(df, season) for t, df in sorted(out.items())}
