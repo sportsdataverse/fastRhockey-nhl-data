@@ -129,6 +129,21 @@ def test_a_state_restarts_after_an_outage_inside_the_day(doc):
     assert _as_of(rows, after)["valid_from"].unique().to_list() == [after]
 
 
+def test_an_outage_that_ends_on_a_changed_capture_drops_the_states_it_changed():
+    """The real 2026-12-02 with nothing between 11:00:08Z and 16:00:05Z, when one injury had left and one had come."""
+    day = json.loads((FIX / "pregame_2026-12-02.json").read_text(encoding="utf-8"))
+    before, after = pregame._ts("2026-12-02T11:00:08Z"), pregame._ts("2026-12-02T16:00:05Z")
+    day["probed"] = [s for s in day["probed"] if not before < pregame._ts(s) < after]
+    day["captures"] = [c for c in day["captures"] if not before < pregame._ts(c["captured_at"]) < after]
+    rows = pl.DataFrame(pregame.intervals(day), infer_schema_length=None)
+    key = ["espn_event_id", "espn_team_id", "kind", "espn_athlete_id", "status"]
+    old, new = (rows.filter(pl.col("valid_from") == at) for at in (before, after))
+    assert old["valid_to"].unique().to_list() == [before + pregame.MAX_PROBE_GAP]
+    gone, came = old.join(new, on=key, how="anti"), new.join(old, on=key, how="anti")
+    assert gone.height == came.height == 1
+    assert _as_of(rows, after).select(key).sort(key).equals(new.select(key).sort(key))
+
+
 def test_no_state_row_is_duplicated(table):
     key = ["espn_event_id", "team_id", "kind", "espn_athlete_id", "status", "valid_from"]
     assert table.select(key).is_duplicated().sum() == 0

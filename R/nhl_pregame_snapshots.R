@@ -7,7 +7,8 @@
 # A state is (game, team, kind, player, status). valid_from is the first capture that showed
 # it, valid_to the first capture that no longer did (NA while current); read it as of a time t
 # with valid_from <= t < valid_to. When the probes stop for more than 90 minutes, open states end
-# 90 minutes after the last probe (python: MAX_PROBE_GAP).
+# 90 minutes after the last probe (python: MAX_PROBE_GAP). A state the day's last probe saw stays
+# open when its game starts within 90 minutes of that probe or had already started.
 #
 # ESPN ids are bridged to NHL ids: the event by ET date + both team abbreviations, the team by
 # abbreviation, the player by a folded name against this season's team roster, then the last

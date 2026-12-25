@@ -15,7 +15,9 @@ capture that first showed it, so the table cannot leak a later lineup into an ea
 
 A state is only known while ESPN was being probed. When the probes stop for more than
 :data:`MAX_PROBE_GAP`, every open state ends that long after the last probe and starts again at
-the next one, so a read inside an outage returns nothing instead of an old lineup. ESPN refused
+the next one, so a read inside an outage returns nothing instead of an old lineup. The one
+exception is the day's last probe: a state it saw stays open when that game starts within
+:data:`MAX_PROBE_GAP` of it or had already started, since that was the lineup at puck drop. ESPN refused
 the droplet from 2026-12-02 17:30Z to 2026-12-22 01:39Z: that slate's states end at 19:00Z, and
 the 2026-12-03 to 12-20 slates have no rows. They can't be refilled: afterwards ESPN shows only
 the goalie who started, which the box score has, and not when each state was published.
@@ -130,7 +132,7 @@ def intervals(doc: dict) -> list[dict]:
 
     A probe that kept no capture saw the same state as the last capture. States left open at the
     last probe stay open (``valid_to`` null) only for games whose puck drop is within
-    :data:`MAX_PROBE_GAP` of it.
+    :data:`MAX_PROBE_GAP` of it or already past.
     """
     captures = {_ts(c["captured_at"]): c for c in doc.get("captures") or []}
     if not captures:
