@@ -62,8 +62,8 @@ flowchart TB;
 
 ## **What it produces**
 
-Each release holds one file per season. A season is the year it ends in: 2027 is 2026-27. The files are also committed
-here under `nhl/`.
+Each release holds its season files as `parquet`, `rds` and `csv`. A season is the year it ends in: 2027 is 2026-27. The
+`parquet` files of the season tables are also committed here under `nhl/`.
 
 | Release tag | What it holds | Seasons | R | Python |
 |---|---|---|---|---|
@@ -149,10 +149,11 @@ pbp = load_nhl_pbp(seasons=[2027])
 
 | Command | What it does |
 |---|---|
-| `bash scripts/daily_nhl_python_processor.sh -s 2027 -e 2027` | Builds every table for the season range, **publishes the releases** and commits the files |
+| `bash scripts/daily_nhl_python_processor.sh -s 2027 -e 2027` | Builds the season tables for the range, **publishes the releases** and commits the files |
 | `uv run python -m nhl_data_build.season -s 2027 -e 2027 --final-dir <raw>/nhl/json/final --out-dir <folder>` (from `python/`) | Builds a season locally and publishes nothing |
-| `bash scripts/nhl_data.sh 02 05` | Runs the numbered stages you name. With no numbers it runs them all, and the last one, 19, **publishes** |
+| `NHL_DATA_ARGS="-s 2027" bash scripts/nhl_data.sh 02 05` | Runs the numbered stages you name. With no numbers it runs them all, and the last one, 19, **publishes** |
 
+- **The processor needs a local copy of `fastRhockey-nhl-raw`.** Set `NHL_RAW_FINAL_DIR` to its `nhl/json/final` folder.
 - **Reprocess or recreate:** a build always starts from the stored JSON in `fastRhockey-nhl-raw` and never calls the NHL API. To fetch a game again, run the scraper there.
 - **Python builds the data.** `scripts/daily_nhl_R_processor.sh` runs the older R build as a fallback.
 - **Two places run the daily build:** that script and `daily_nhl_python.yml`. Change both together.
