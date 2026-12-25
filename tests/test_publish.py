@@ -109,3 +109,21 @@ def test_listing_failure_other_than_404_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(publish, "_gh", gh)
     with pytest.raises(subprocess.CalledProcessError):
         publish_season(tmp_path, 2025)
+
+
+def test_a_rate_limit_whose_ids_hold_404_is_not_a_missing_release(monkeypatch):
+    import subprocess
+
+    import pytest
+    from nhl_data_build import publish as mod
+
+    err = "gh: API rate limit exceeded for user ID 14043. (HTTP 403)"
+
+    def run(args, **kwargs):
+        if kwargs.get("check"):
+            raise subprocess.CalledProcessError(1, args, "", err)
+        return subprocess.CompletedProcess(args, 1, "", err)
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    with pytest.raises((RuntimeError, subprocess.CalledProcessError)):
+        mod._release_digests("t", "o/r")
