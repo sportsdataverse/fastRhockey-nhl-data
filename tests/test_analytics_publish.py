@@ -32,18 +32,22 @@ D1, D2, D3 = dt.date(2023, 10, 10), dt.date(2023, 10, 11), dt.date(2023, 10, 12)
 
 def test_only_blocked_tables_and_early_seasons_are_held():
     for a in ap.ANALYTICS:
-        if a.family in ap.FAMILIES:  # the published shifts name Montreal correctly in every season now
+        if a.family in ap.ALL_FAMILIES:  # the published shifts name Montreal correctly in every season now
             assert [ap.hold_reason(a, s) for s in (2010, 2025, 2026, 2027)] == [None] * 4
             assert "starts in 2010" in ap.hold_reason(a, 2009)
     assert ap.hold_reason(ap.BY_TAG["nhl_faceoff_value"], 2024).startswith("blocked")
+    for tag in ap.EDGE_KEYS:  # the league has no tracking before 2021-22
+        assert "starts in 2022" in ap.hold_reason(ap.BY_TAG[tag], 2021)
+        assert ap.hold_reason(ap.BY_TAG[tag], 2022) is None
 
 
 def test_select_tags_never_selects_a_blocked_analytic():
     every = ap.select_tags("all")
-    assert every == {a.tag for a in ap.ANALYTICS if not a.blocked}
+    assert every == {a.tag for a in ap.ANALYTICS if not a.blocked and a.family != "edge"}
+    assert ap.select_tags("edge") == set(ap.EDGE_KEYS)  # thousands of requests: only when named
     assert {"nhl_skater_rapm", "nhl_unit_ratings", "nhl_skater_war"} <= ap.select_tags("impact")
     assert ap.select_tags("pregame") == {a.tag for a in ap.ANALYTICS if a.family == "pregame"}
-    assert not {"nhl_faceoff_value", "nhl_edge_skater_season"} & every
+    assert "nhl_faceoff_value" not in every
     with pytest.raises(SystemExit):
         ap.select_tags("nhl_nope")
 
@@ -287,7 +291,9 @@ def fake_impact(monkeypatch):
         def stub(pbp, shifts, _fn=fn, **kw):
             called.append(_fn)
             seen[_fn] = (pbp, kw)
-            return pl.DataFrame({"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "fn": [_fn]})
+            return pl.DataFrame(
+                {"player_id": [1], "team": ["AAA"], "unit_ids": ["1-2-3"], "value": [0.5], "war": [0.5], "fn": [_fn]}
+            )
 
         monkeypatch.setattr(importlib.import_module(f"sportsdataverse.nhl.{mod}"), fn, stub)
     return called
@@ -305,6 +311,18 @@ def test_build_impact_builds_every_impact_tag(fake_impact):
     assert {a.tag for a in ap.ANALYTICS if a.family == "impact" and not a.blocked} == set(IMPACT)
     with pytest.raises(ValueError, match="no impact builder"):
         ap.build_impact(2024, inputs, {"nhl_nope"})
+
+
+def test_tied_skaters_keep_one_order(fake_impact, monkeypatch):
+    """2013 has 33 skaters whose place among equals changed from one build to the next."""
+    inputs = _Inputs()
+    inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
+    war = pl.DataFrame({"player_id": [9, 5, 7, 3], "war": [2.0, 0.1, 0.1, 0.1]})
+    module = importlib.import_module("sportsdataverse.nhl.nhl_war")
+    for frame in (war, war.reverse()):
+        monkeypatch.setattr(module, "nhl_skater_war", lambda *a, _f=frame, **k: _f)
+        out = ap.build_impact(2024, inputs, {"nhl_skater_war"})["nhl_skater_war"]
+        assert out["player_id"].to_list() == [9, 3, 5, 7]
 
 
 @pytest.mark.parametrize("xg_model", ap.XG_MODELS)
@@ -495,7 +513,68 @@ def test_completed_season_row_floors(monkeypatch):
         ap.check_frame(under, "nhl_skater_rapm", 2025, today=done)
     ap.check_frame(under, "nhl_skater_rapm", 2025, today=live)  # a season still in play is not floored
     ap.check_frame(under.head(1), "nhl_team_ratings", 2024, today=done)  # pregame: no floor
-    assert set(REAL_MIN_ROWS) == set(ap.IMPACT_KEYS)  # every impact table has a floor
+    assert set(REAL_MIN_ROWS) == set(ap.ROW_KEYS)  # every impact and EDGE table has a floor
+
+
+# ----------------------------------------------------------------------------- EDGE
+
+
+@pytest.fixture
+def fake_edge(monkeypatch):
+    """``nhl_edge_season`` stand-in: two ids in the regular season, one of them in the playoffs."""
+    calls = []
+
+    def season_table(season, kind="skater", *, game_type=2):
+        calls.append((season, kind, game_type))
+        ids = [1, 2] if game_type == 2 else [2]
+        key = "team_id" if kind == "team" else "player_id"
+        n = len(ids)
+        return pl.DataFrame(
+            {
+                "season": [season] * n,
+                "game_type": [game_type] * n,
+                key: ids,
+                "top_speed": [35.0, 36.0][-n:],
+                "distance_km": [300.0, 400.0][-n:],
+                "speed_bursts_20": [10, 20][-n:],
+                "oz_time_pct": [0.4, 0.5][-n:],
+            }
+        )
+
+    monkeypatch.setattr(importlib.import_module("sportsdataverse.nhl.nhl_edge_season"), "nhl_edge_season", season_table)
+    return calls
+
+
+def test_edge_tables_hold_both_game_types_and_the_value_only_the_regular_season(tmp_path, fake_edge):
+    report = ap.build([2021, 2024], set(ap.EDGE_KEYS), tmp_path, inputs=_Inputs(), log=lambda *_: None)
+    assert fake_edge == [(2024, k, g) for k in ("skater", "goalie", "team") for g in (2, 3)]  # each page read once
+    assert {t: r[2024] for t, r in report.items()} == {
+        "nhl_edge_skater_season": 3,
+        "nhl_edge_goalie_season": 3,
+        "nhl_edge_team_season": 3,
+        "nhl_edge_skating_value": 2,
+    }
+    assert all("starts in 2022" in r[2021] for r in report.values())
+    skaters = pl.read_parquet(ap.asset_path(tmp_path, "nhl_edge_skater_season", 2024, "parquet"))
+    assert skaters.select("player_id", "game_type").rows() == [(1, 2), (2, 2), (2, 3)]
+    value = pl.read_parquet(ap.asset_path(tmp_path, "nhl_edge_skating_value", 2024, "parquet"))
+    assert dict(value.select("player_id", "skating_value_rank").iter_rows()) == {1: 2, 2: 1}
+
+
+def test_the_skating_value_alone_reads_only_the_regular_season(fake_edge):
+    assert set(ap.build_edge(2024, {"nhl_edge_skating_value"})) == {"nhl_edge_skating_value"}
+    assert fake_edge == [(2024, "skater", 2)]
+    with pytest.raises(ValueError, match="no EDGE builder"):
+        ap.build_edge(2024, {"nhl_nope"})
+
+
+def test_an_edge_table_is_keyed_by_game_type_and_never_empty():
+    row = pl.DataFrame({"team_id": [10, 10], "game_type": [2, 3]})
+    ap.check_frame(row, "nhl_edge_team_season", 2024)
+    with pytest.raises(ValueError, match="duplicate"):
+        ap.check_frame(row.with_columns(game_type=pl.lit(2)), "nhl_edge_team_season", 2024)
+    with pytest.raises(ValueError, match="0 rows"):
+        ap.check_frame(row.clear(), "nhl_edge_team_season", 2024)
 
 
 def test_build_stops_before_writing_a_bad_table(tmp_path, fake_impact, monkeypatch):

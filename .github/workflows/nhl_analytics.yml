@@ -6,9 +6,11 @@
 #
 # A dispatch builds the requested seasons and families. It uploads only when `upload` is ticked,
 # and then only the changed seasons: an unchanged parquet skips its season, the manifest goes last,
-# and the sidecars are stamped only when something uploaded. Blocked analytics (the microstat and
-# EDGE tables) are refused in code, whatever the inputs say. The five impact tables take their shots
-# from one model, `xg_model`; an upload that would leave a release with two models is refused.
+# and the sidecars are stamped only when something uploaded. Blocked analytics (the microstat
+# tables) are refused in code, whatever the inputs say. `all` leaves out the EDGE tables: ask for
+# them with `edge`, a season or two at a time (about 8,000 requests a season). The five impact
+# tables take their shots from one model, `xg_model`; an upload that would leave a release with two
+# models is refused.
 #
 # Credential scoping: SDV_GH_TOKEN, the cross-repo publish PAT, is set only on the upload step.
 
@@ -22,7 +24,7 @@ on:
         required: true
         default: '2027'
       only:
-        description: 'all, impact, pregame, or a comma list of tags'
+        description: 'all (impact and pregame), impact, pregame, edge, or a comma list of tags'
         required: false
         default: 'all'
       xg_model:

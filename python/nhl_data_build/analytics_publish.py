@@ -26,10 +26,14 @@ Families (``--only``):
   ``team_ratings=`` hook (its per-player rate is already strictly prior). The score and total-goals
   distributions are ``nhl_score_distribution`` / ``nhl_total_goals_distribution`` over those
   predictions. A season's first game date has no snapshot, so its games get no pregame rows.
+* ``edge`` -- NHL EDGE puck and player tracking, 2022 onward: ``nhl_edge_season`` for the skaters,
+  goalies and teams, regular season and playoffs apart in ``game_type``, and
+  ``nhl_edge_skating_value`` over the regular season's skaters. EDGE is read one player and one
+  topic at a time, about 46 minutes for 2022, its first season, so ``all`` leaves this family
+  out: name it.
 
 Blocked analytics are registered so ``--list`` shows them, and are never built or uploaded:
-the microstat tables need an api-web pbp source sdv-py does not expose yet; EDGE needs a public
-``detail_frames`` builder.
+the microstat tables need an api-web pbp source sdv-py does not expose yet.
 
 Usage::
 
@@ -74,7 +78,6 @@ PRODUCER = "python/nhl_data_build/analytics_publish.py"
 PKG_FUNCTION: dict[str, str] = {}
 
 _WEB_PBP_BLOCK = "blocked: needs api-web (Task-0.1) pbp; sdv-py has no public source or converter yet"
-_EDGE_BLOCK = "blocked: sdv-py has no public builder for the EDGE detail_frames"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -97,14 +100,10 @@ ANALYTICS: tuple[Analytic, ...] = (
     Analytic("nhl_faceoff_value", "microstat", "nhl_faceoff_value", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_penalty_value", "microstat", "nhl_penalty_value", "player-season", blocked=_WEB_PBP_BLOCK),
     Analytic("nhl_zone_transitions", "microstat", "nhl_zone_transitions", "player-season", blocked=_WEB_PBP_BLOCK),
-    Analytic(
-        "nhl_edge_skating_value",
-        "edge",
-        "nhl_edge_skating_value",
-        "skater-season",
-        first_season=2022,
-        blocked=_EDGE_BLOCK,
-    ),
+    Analytic("nhl_edge_skater_season", "edge", "nhl_edge_season", "skater-season x game type", first_season=2022),
+    Analytic("nhl_edge_goalie_season", "edge", "nhl_edge_season", "goalie-season x game type", first_season=2022),
+    Analytic("nhl_edge_team_season", "edge", "nhl_edge_season", "team-season x game type", first_season=2022),
+    Analytic("nhl_edge_skating_value", "edge", "nhl_edge_skating_value", "skater-season", first_season=2022),
     Analytic("nhl_team_ratings", "pregame", "nhl_team_ratings", "team x game date (as-of)"),
     Analytic("nhl_game_predictions", "pregame", "nhl_predict_games", "game (pregame)"),
     Analytic("nhl_score_distribution", "pregame", "nhl_score_distribution", "game x final score (top 10)"),
@@ -112,7 +111,9 @@ ANALYTICS: tuple[Analytic, ...] = (
     Analytic("nhl_player_props", "pregame", "nhl_player_props", "player x game x stat (pregame)"),
 )
 BY_TAG = {a.tag: a for a in ANALYTICS}
-FAMILIES = ("impact", "pregame")
+FAMILIES = ("impact", "pregame", "edge")
+#: What ``--only all`` builds. EDGE is asked for by name: thousands of requests to the league's site.
+ALL_FAMILIES = ("impact", "pregame")
 
 
 def hold_reason(a: Analytic, season: int) -> str | None:
@@ -262,7 +263,9 @@ def build_impact(
             ]
             out["nhl_unit_ratings"] = pl.concat(units).select("unit_type", pl.exclude("unit_type"))
         if "nhl_skater_war" in tags:
-            out["nhl_skater_war"] = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
+            war = nhl_skater_war(scored, shifts, _rapm=rapm, **shared)
+            # tied skaters come back in any order, and a reordered file would upload as a change
+            out["nhl_skater_war"] = war.sort(["war", "player_id"], descending=[True, False])
     if "nhl_special_teams_value" in tags:
         out["nhl_special_teams_value"] = nhl_special_teams_value(scored, shifts, **shared)
     return {t: _with_season(df, season) for t, df in sorted(out.items())}
@@ -276,6 +279,42 @@ IMPACT_KEYS: dict[str, tuple[str, ...]] = {
     "nhl_skater_war": ("player_id",),
     "nhl_unit_ratings": ("team", "unit_ids"),
 }
+
+
+def build_edge(season: int, tags: set[str], *, log=print) -> dict[str, pl.DataFrame]:
+    """The NHL EDGE season tables, and the skating value of the regular season's skaters.
+
+    ``nhl_edge_season`` raises on a failed request, so a table is whole or is not written. Playoffs that
+    have not started give no rows.
+    """
+    from sportsdataverse.nhl.nhl_edge_season import nhl_edge_season
+    from sportsdataverse.nhl.nhl_edge_value import nhl_edge_skating_value
+
+    if unknown := tags - EDGE_KEYS.keys():
+        raise ValueError(f"no EDGE builder for {sorted(unknown)}")
+    out: dict[str, pl.DataFrame] = {}
+    regular = None
+    for kind in ("skater", "goalie", "team"):
+        if (tag := f"nhl_edge_{kind}_season") in tags:
+            frames = [nhl_edge_season(season, kind, game_type=g) for g in (2, 3)]
+            log(f"  {season} EDGE {kind}: {frames[0].height} regular season, {frames[1].height} playoffs")
+            regular = frames[0] if kind == "skater" else regular
+            out[tag] = pl.concat(frames)
+    if "nhl_edge_skating_value" in tags:
+        if regular is None:
+            regular = nhl_edge_season(season, "skater")
+        out["nhl_edge_skating_value"] = nhl_edge_skating_value(season=season, detail_frames=regular)
+    return {t: _with_season(df, season) for t, df in sorted(out.items())}
+
+
+#: Each EDGE table's row key.
+EDGE_KEYS: dict[str, tuple[str, ...]] = {
+    "nhl_edge_skater_season": ("player_id", "game_type"),
+    "nhl_edge_goalie_season": ("player_id", "game_type"),
+    "nhl_edge_team_season": ("team_id", "game_type"),
+    "nhl_edge_skating_value": ("player_id",),
+}
+ROW_KEYS = IMPACT_KEYS | EDGE_KEYS
 
 
 #: Tables fit by sdv-py's ridge RAPM; built only from the sdv-py commit uv.lock pins.
@@ -298,13 +337,18 @@ def check_sdv_py_pin(lock: Path = REPO_ROOT / "uv.lock") -> None:
 #: minutes together at 5v5, 2026-12-24). The short seasons hold too: 1,344 units in the 48 games of
 #: 2013 and 1,604 in the 56 of 2021. The skater tables keep every skater with ice time
 #: (~900 even in 2013). Pregame tables are per game and keep only the 0-row allowance. A floor
-#: raised later also blocks re-uploading an older season that sits under it.
+#: raised later also blocks re-uploading an older season that sits under it. EDGE tables hold the
+#: playoffs too: 924 + 339 skaters and 98 + 27 goalies in 2024, and always 32 + 16 teams.
 MIN_ROWS: dict[str, int] = {
     "nhl_goalie_gsax": 40,
     "nhl_special_teams_value": 370,
     "nhl_skater_rapm": 400,
     "nhl_skater_war": 400,
     "nhl_unit_ratings": 830,
+    "nhl_edge_skater_season": 500,
+    "nhl_edge_goalie_season": 50,
+    "nhl_edge_team_season": 48,
+    "nhl_edge_skating_value": 370,
 }
 
 
@@ -315,17 +359,17 @@ def _season_complete(season: int, today: dt.date | None = None) -> bool:
 
 
 def check_frame(df: pl.DataFrame, tag: str, season: int, *, today: dt.date | None = None) -> None:
-    """Refuse a table that must not be written: an empty impact table, one under its completed-season
+    """Refuse a table that must not be written: an empty impact or EDGE table, one under its completed-season
     floor, a NaN/inf, a duplicated key."""
     where = f"{tag}_{season}"
-    if df.height == 0 and BY_TAG[tag].family == "impact":
-        raise ValueError(f"{where}: 0 rows (an impact table is never empty for a played season)")
+    if df.height == 0 and tag in ROW_KEYS:
+        raise ValueError(f"{where}: 0 rows (this table is never empty for a played season)")
     if (floor := MIN_ROWS.get(tag)) and df.height < floor and _season_complete(season, today):
         raise ValueError(f"{where}: {df.height} rows, under the completed-season floor {floor}")
     floats = [c for c, t in df.schema.items() if t.is_float()]
     if floats and (bad := df.select(pl.sum_horizontal((~pl.col(floats).is_finite()).sum()))).item():
         raise ValueError(f"{where}: {bad.item()} NaN/inf cells in {floats}")
-    key = IMPACT_KEYS.get(tag)
+    key = ROW_KEYS.get(tag)
     if key and df.height and df.select(pl.struct(key).is_duplicated().any()).item():
         raise ValueError(f"{where}: duplicate {key}")
 
@@ -481,6 +525,8 @@ def build(
             log(f"{season} {family}: {', '.join(sorted(todo))}")
             if family == "impact":
                 frames = build_impact(season, inputs, todo, xg_model=xg_model, model_dir=model_dir)
+            elif family == "edge":
+                frames = build_edge(season, todo)
             else:
                 frames = build_pregame(season, inputs, todo)
             for t in sorted(todo):
@@ -686,12 +732,12 @@ def parse_seasons(spec: str) -> list[int]:
 
 
 def select_tags(only: str) -> set[str]:
-    """``all``, a family, or a comma list of tags; blocked analytics are never selected."""
+    """``all`` (every family but EDGE), a family, or a comma list of tags; blocked analytics are never selected."""
     tags: set[str] = set()
     for item in only.split(","):
         item = item.strip()
         if item == "all":
-            tags |= {a.tag for a in ANALYTICS if a.family in FAMILIES}
+            tags |= {a.tag for a in ANALYTICS if a.family in ALL_FAMILIES}
         elif item in FAMILIES:
             tags |= {a.tag for a in ANALYTICS if a.family == item}
         elif item in BY_TAG:
@@ -706,7 +752,7 @@ def select_tags(only: str) -> set[str]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m nhl_data_build.analytics_publish")
     ap.add_argument("--seasons", help="end years: 2024, 2010-2024 or 2022,2024")
-    ap.add_argument("--only", default="all", help="all, impact, pregame, or a comma list of tags")
+    ap.add_argument("--only", default="all", help="all (impact and pregame), impact, pregame, edge, or tags")
     ap.add_argument("--xg-model", choices=XG_MODELS, default="v1", help="the shot model behind the impact tables")
     ap.add_argument("--model-dir", type=Path, help="that model's files (default: v1 the release, v2 models/)")
     ap.add_argument("--out", default=str(REPO_ROOT / "dist" / "analytics"))
