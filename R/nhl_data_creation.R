@@ -388,22 +388,21 @@ DATASETS <- tibble::tribble(
   if (exists(key, envir = .release_cache, inherits = FALSE)) {
     return(get(key, envir = .release_cache, inherits = FALSE))
   }
-  ok <- tryCatch(
-    {
-      pat <- Sys.getenv("GITHUB_PAT", unset = "")
-      gh_env <- if (nzchar(pat)) paste0("GH_TOKEN=", pat) else character(0)
-      res <- suppressWarnings(system2(
-        "gh",
-        c("release", "view", release_tag, "-R", repo, "--json", "tagName"),
-        stdout = TRUE, stderr = TRUE, env = gh_env
-      ))
-      st <- attr(res, "status")
-      (is.null(st) || st == 0) &&
-        length(res) > 0 &&
-        !any(grepl("release not found", res, ignore.case = TRUE))
-    },
-    error = function(e) FALSE
-  )
+  pat <- Sys.getenv("GITHUB_PAT", unset = "")
+  gh_env <- if (nzchar(pat)) paste0("GH_TOKEN=", pat) else character(0)
+  # REST, not `gh release view`: that can say "release not found" of a release that exists when the
+  # request limit is spent. Only a 404 means missing; anything else stops, or the uploads would be
+  # skipped without an error.
+  res <- suppressWarnings(system2(
+    "gh",
+    c("api", paste0("repos/", repo, "/releases/tags/", release_tag), "--silent"),
+    stdout = TRUE, stderr = TRUE, env = gh_env
+  ))
+  st <- attr(res, "status")
+  ok <- is.null(st) || st == 0
+  if (!ok && !any(grepl("HTTP 404", res, fixed = TRUE))) {
+    stop("could not check release ", release_tag, " on ", repo, ": ", paste(res, collapse = " "))
+  }
   assign(key, ok, envir = .release_cache)
   ok
 }
@@ -440,6 +439,11 @@ DATASETS <- tibble::tribble(
 # ═══════════════════════════════════════════════════════════════════════
 # Main loop: per season
 # ═══════════════════════════════════════════════════════════════════════
+
+# Look every tag up now: inside the loop each dataset's tryCatch would turn the stop into a warning.
+for (tag in unique(c(DATASETS$release_tag, "nhl_pbp_lite", "nhl_player_boxscores", "nhl_rosters", "nhl_schedules"))) {
+  .release_exists(tag)
+}
 
 invisible(purrr::map(years_vec, function(season_year) {
   season_start <- season_year - 1

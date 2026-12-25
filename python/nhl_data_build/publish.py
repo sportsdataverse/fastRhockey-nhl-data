@@ -92,7 +92,7 @@ def _release_digests(tag: str, repo: str) -> dict[str, str] | None:
     try:
         out = _gh(["api", f"repos/{repo}/releases/tags/{tag}", "--jq", r'.assets[] | "\(.name)\t\(.digest)"'])
     except subprocess.CalledProcessError as exc:
-        if "404" in (exc.stderr or ""):
+        if "HTTP 404" in (exc.stderr or ""):
             return None  # first publish of this tag
         raise  # auth / rate limit must surface
     return dict(ln.split("\t", 1) for ln in (out or "").splitlines() if "\t" in ln)
