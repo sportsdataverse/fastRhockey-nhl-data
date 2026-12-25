@@ -13,6 +13,13 @@ table as of its decision time ``t`` (``valid_from <= t < valid_to``), with
 ``sportsdataverse.espn_snapshots.pregame_state_as_of``; nothing here is known before the
 capture that first showed it, so the table cannot leak a later lineup into an earlier read.
 
+A state is only known while ESPN was being probed. When the probes stop for more than
+:data:`MAX_PROBE_GAP`, every open state ends that long after the last probe and starts again at
+the next one, so a read inside an outage returns nothing instead of an old lineup. ESPN refused
+the droplet from 2026-12-02 17:30Z to 2026-12-22 01:39Z: that slate's states end at 19:00Z, and
+the 2026-12-03 to 12-20 slates have no rows. They can't be refilled: afterwards ESPN shows only
+the goalie who started, which the box score has, and not when each state was published.
+
 ESPN ids are bridged to NHL ids: the event by ET date + the two team abbreviations against
 the season schedule, the team by abbreviation, and the player by a folded-name key against
 the season roster (team first, then the whole league when the name is unique). Rows that
@@ -68,6 +75,11 @@ _STATE = (
 )
 
 
+#: The longest a state is taken as current without a new probe (probes run every 30 minutes; the
+#: capture design's coverage limit is 90).
+MAX_PROBE_GAP = timedelta(minutes=90)
+
+
 def _ts(text: str | None) -> datetime | None:
     """ESPN / capture stamps (``2026-11-26T00:00Z``, ``...:00:04Z``) as aware UTC."""
     if not text:
@@ -84,48 +96,72 @@ def name_key(name: str | None) -> str | None:
     return re.sub(r"[^a-z]", "", folded.lower()) or None
 
 
+def _capture_states(cap: dict, teams: dict) -> set[tuple]:
+    """The ``_STATE`` tuples one kept capture shows, for the teams playing on its date."""
+    seen = {
+        (
+            p["event_id"],
+            p["team_id"],
+            "probable_goalie",
+            p["athlete_id"],
+            p["athlete_display_name"],
+            p["status"],
+            "espn_scoreboard",
+        )
+        for p in cap.get("probables") or []
+    }
+    return seen | {
+        (
+            teams[i["team_id"]],
+            i["team_id"],
+            "injury",
+            i["athlete_id"],
+            i["athlete_display_name"],
+            i["status"],
+            "espn_injuries",
+        )
+        for i in cap.get("injuries") or []
+        if i["team_id"] in teams
+    }
+
+
 def intervals(doc: dict) -> list[dict]:
-    """One day's kept captures -> ESPN-keyed state intervals (no NHL ids yet)."""
-    captures = sorted(doc.get("captures") or [], key=lambda c: c["captured_at"])
-    teams = {}
+    """One day's captures and probes -> ESPN-keyed state intervals (no NHL ids yet).
+
+    A probe that kept no capture saw the same state as the last capture. States left open at the
+    last probe stay open (``valid_to`` null) only for games whose puck drop is within
+    :data:`MAX_PROBE_GAP` of it.
+    """
+    captures = {_ts(c["captured_at"]): c for c in doc.get("captures") or []}
+    if not captures:
+        return []
+    teams, starts = {}, {}
     for e in doc.get("events") or []:
         teams[e["home_id"]] = e["event_id"]
         teams[e["away_id"]] = e["event_id"]
+        starts[e["event_id"]] = _ts(e["event_date"])
     open_: dict[tuple, datetime] = {}
     out: list[dict] = []
-    for cap in captures:
-        at = _ts(cap["captured_at"])
-        seen = set()
-        for p in cap.get("probables") or []:
-            seen.add(
-                (
-                    p["event_id"],
-                    p["team_id"],
-                    "probable_goalie",
-                    p["athlete_id"],
-                    p["athlete_display_name"],
-                    p["status"],
-                    "espn_scoreboard",
-                )
-            )
-        for i in cap.get("injuries") or []:
-            if i["team_id"] in teams:  # only teams playing on this date
-                seen.add(
-                    (
-                        teams[i["team_id"]],
-                        i["team_id"],
-                        "injury",
-                        i["athlete_id"],
-                        i["athlete_display_name"],
-                        i["status"],
-                        "espn_injuries",
-                    )
-                )
+
+    def close(state: tuple, at: datetime | None) -> None:
+        out.append(dict(zip(_STATE, state)) | {"valid_from": open_.pop(state), "valid_to": at})
+
+    seen: set[tuple] = set()
+    prev = None
+    for at in sorted(captures.keys() | {_ts(s) for s in doc.get("probed") or []}):
+        if prev is not None and at - prev > MAX_PROBE_GAP:
+            for state in list(open_):
+                close(state, prev + MAX_PROBE_GAP)
+        if at in captures:
+            seen = _capture_states(captures[at], teams)
         for state in [s for s in open_ if s not in seen]:
-            out.append(dict(zip(_STATE, state)) | {"valid_from": open_.pop(state), "valid_to": at})
+            close(state, at)
         for state in seen:
             open_.setdefault(state, at)
-    out += [dict(zip(_STATE, s)) | {"valid_from": v, "valid_to": None} for s, v in open_.items()]
+        prev = at
+    for state in list(open_):
+        start = starts.get(state[0])
+        close(state, prev + MAX_PROBE_GAP if start and start - prev > MAX_PROBE_GAP else None)
     return out
 
 

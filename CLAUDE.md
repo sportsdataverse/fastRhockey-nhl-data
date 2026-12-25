@@ -159,7 +159,9 @@ nhl-raw's `nhl/pregame/{end_year}/*.json` captures (stage 03 there) into one row
 rosters and schedule that compile writes. It is in `publish._PUBLISH` next to the derived datasets, and
 both call sites run it. Its R twin is `R/nhl_pregame_snapshots.R` (run by `daily_nhl_R_processor.sh`
 when a local nhl-raw checkout exists); `tests/test_pregame_r_parity.py` requires the two to write the same
-table on the real captured day, so change them together.
+table on the real captured days, so change them together. A state ends 90 minutes after the last probe that
+saw it (`MAX_PROBE_GAP`), so a read during an outage returns nothing: 2026-12-02 is cut off at 19:00Z, and
+2026-12-03 to 12-20 have no rows and can't be refilled (ESPN keeps only the goalie who started).
 
 A "lite" play-by-play (`nhl_pbp_lite`) is generated from the full PBP by
 dropping a configurable set of columns; it shares the same compile path as
