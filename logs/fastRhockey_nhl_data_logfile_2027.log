@@ -1,7 +1,7 @@
 season 2027: handedness on 23,999/24,000 roster rows (100.0%)
 season 2027: 1056836 rows across 18 datasets -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl
 season 2027: schedule (1344 games) -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl/schedules
-[pregame] 2027: {'days': 9, 'events': 78, 'events_bridged': 78, 'goalie_both_teams_at_lead': 59, 'rows': 936, 'rows_no_game_id': 0, 'rows_no_team_id': 0, 'rows_no_player_id': 50, 'max_probe_gap_min': 31.75}
-2027: 7 assets uploaded
+[pregame] 2027: {'days': 9, 'events': 78, 'events_bridged': 78, 'goalie_both_teams_at_lead': 56, 'rows': 936, 'rows_no_game_id': 0, 'rows_no_team_id': 0, 'rows_no_player_id': 50, 'max_probe_gap_min': 31.75}
+2027: 1 assets uploaded
 games index: 0 assets uploaded
 pushed: NHL Data Updated (Start: 2027 End: 2027) (attempt 1)
