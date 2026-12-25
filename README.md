@@ -316,13 +316,13 @@ Every numbered pipeline stage in `python/` (auto-listed; run subsets with the `s
   uv sync --frozen --dev
   uv run --no-sync pytest -q
   uv run --no-sync ruff check python tests
-  for f in scripts/*.sh; do bash -n "$f"; done
+  (for f in scripts/*.sh; do bash -n "$f" || exit 1; done)
   ```
 
 - **Secrets (names only):** `SDV_GH_TOKEN` uploads to `sportsdataverse-data`; the built-in `GITHUB_TOKEN` commits to this repository.
 - **The model registry** is [`models/REGISTRY.md`](models/REGISTRY.md). `scripts/nhl_models.sh` runs the expected-goals stages.
 - **The expected-goals model's write-up** is [XG_MODEL.md](XG_MODEL.md), rendered from `XG_MODEL.Rmd`. Notes on retraining the bundled hockeyR models are in [hockeyR/RETRAIN.md](hockeyR/RETRAIN.md).
-- Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the commit and pull request rules; run the checks above instead of its R package steps.
 
 ## **The SportsDataverse**
 
