@@ -2,14 +2,17 @@
 # R twin of python/nhl_data_build/pregame.py: compile fastRhockey-nhl-raw's pregame captures
 # (nhl/pregame/{END_YEAR}/{YYYY-MM-DD}.json, stage 03 there) into nhl_pregame_snapshots, one
 # row per state interval. The two must produce the same table: tests/test_pregame_r_parity.py
-# runs both on the real captured day in tests/fixtures/ and compares them column by column.
+# runs both on the real captured days in tests/fixtures/ and compares them column by column.
 #
 # A state is (game, team, kind, player, status). valid_from is the first capture that showed
 # it, valid_to the first capture that no longer did (NA while current); read it as of a time t
-# with valid_from <= t < valid_to. ESPN ids are bridged to NHL ids: the event by ET date + both
-# team abbreviations, the team by abbreviation, the player by a folded name against this
-# season's team roster, then the last three seasons' rosters when the name is unique. Rows
-# that do not bridge keep an NA id.
+# with valid_from <= t < valid_to. When the probes stop for more than 90 minutes, open states end
+# 90 minutes after the last probe (python: MAX_PROBE_GAP). A state the day's last probe saw stays
+# open when its game starts within 90 minutes of that probe or had already started.
+#
+# ESPN ids are bridged to NHL ids: the event by ET date + both team abbreviations, the team by
+# abbreviation, the player by a folded name against this season's team roster, then the last
+# three seasons' rosters when the name is unique. Rows that do not bridge keep an NA id.
 #
 #   Rscript R/nhl_pregame_snapshots.R -s 2027 --pregame-dir ../fastRhockey-nhl-raw/nhl/pregame --out-dir nhl
 #
@@ -37,6 +40,9 @@ suppressPackageStartupMessages({
   valid_to = arrow::timestamp("us", "UTC"), source = arrow::utf8()
 )
 
+# longest a state is taken as current without a new probe, in seconds (python: MAX_PROBE_GAP)
+.pg_max_gap <- 90 * 60
+
 .nz <- function(x) if (is.null(x)) NA else x
 
 # "2026-11-26T00:00Z" / "2026-11-26T00:10:47Z" -> seconds since the epoch (UTC)
@@ -58,9 +64,14 @@ pregame_name_key <- function(x) {
 #' One day's kept captures -> ESPN-keyed state intervals (python: intervals)
 pregame_intervals <- function(doc) {
   caps <- doc$captures
-  caps <- caps[order(vapply(caps, function(c) c$captured_at, ""))]
+  if (!length(caps)) return(NULL)
+  # the stamps share one fixed-width format, so they sort and match as text
+  names(caps) <- vapply(caps, function(c) c$captured_at, "")
+  stamps <- sort(unique(c(names(caps), unlist(doc$probed))), method = "radix")
   teams <- list()
+  starts <- list()
   for (e in doc$events) {
+    starts[[as.character(e$event_id)]] <- .pg_ts(.nz(e$event_date))
     teams[[as.character(e$home_id)]] <- e$event_id
     teams[[as.character(e$away_id)]] <- e$event_id
   }
@@ -71,9 +82,20 @@ pregame_intervals <- function(doc) {
   key <- function(s) paste(vapply(s, as.character, ""), collapse = "\x1f")
   open <- list()
   out <- list()
-  for (cap in caps) {
-    at <- .pg_ts(cap$captured_at)
-    seen <- list()
+  seen <- list()
+  prev <- NA_real_
+  for (stamp in stamps) {
+    at <- .pg_ts(stamp)
+    if (!is.na(prev) && at - prev > .pg_max_gap) {
+      for (k in names(open)) {
+        out[[length(out) + 1]] <- c(open[[k]]$state, valid_from = open[[k]]$from, valid_to = prev + .pg_max_gap)
+      }
+      open <- list()
+    }
+    prev <- at
+    # a probe that kept no capture saw the same state as the last capture
+    cap <- caps[[stamp, exact = TRUE]]
+    if (!is.null(cap)) seen <- list()
     for (p in cap$probables) {
       s <- state(p$event_id, p$team_id, "probable_goalie", p$athlete_id, p$athlete_display_name,
                  p$status, "espn_scoreboard")
@@ -92,7 +114,13 @@ pregame_intervals <- function(doc) {
     }
     for (k in setdiff(names(seen), names(open))) open[[k]] <- list(state = seen[[k]], from = at)
   }
-  for (k in names(open)) out[[length(out) + 1]] <- c(open[[k]]$state, valid_from = open[[k]]$from, valid_to = NA_real_)
+  for (k in names(open)) {
+    start <- starts[[as.character(open[[k]]$state$espn_event_id)]]
+    stale <- !is.null(start) && !is.na(start) && start - prev > .pg_max_gap
+    out[[length(out) + 1]] <- c(
+      open[[k]]$state, valid_from = open[[k]]$from, valid_to = if (stale) prev + .pg_max_gap else NA_real_
+    )
+  }
   if (!length(out)) return(NULL)
   dplyr::bind_rows(lapply(out, function(r) {
     tibble::tibble(

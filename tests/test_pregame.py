@@ -4,8 +4,9 @@
 probes of the 2026-11-25 slate (14 games), every 15 minutes from 00:10:47Z to 02:11:06Z; four were
 state changes. ``pregame_schedule_2026-11-25.parquet`` is that date's rows of the season schedule
 and ``pregame_rosters.parquet`` every roster row (any season) whose folded name appears in the
-captures, plus one 2026-27 row per team: exactly the rows the bridge can read. See
-``fixtures/PREGAME.md``.
+captures, plus one 2026-27 row per team: exactly the rows the bridge can read. The
+``2026-12-02`` files are the day ESPN began refusing the probes: 14 probes, the last at 17:30:06Z,
+seven hours before the first puck drop. See ``fixtures/PREGAME.md``.
 """
 
 from __future__ import annotations
@@ -32,6 +33,15 @@ def table(doc) -> pl.DataFrame:
         doc,
         pl.read_parquet(FIX / "pregame_schedule_2026-11-25.parquet"),
         pl.read_parquet(FIX / "pregame_rosters.parquet"),
+    )
+
+
+@pytest.fixture(scope="module")
+def cut_off() -> pl.DataFrame:
+    return pregame.compile_day(
+        json.loads((FIX / "pregame_2026-12-02.json").read_text(encoding="utf-8")),
+        pl.read_parquet(FIX / "pregame_schedule_2026-12-02.parquet"),
+        pl.read_parquet(FIX / "pregame_rosters_2026-12-02.parquet"),
     )
 
 
@@ -88,6 +98,50 @@ def test_a_goalie_confirmed_after_the_probe_is_expected_before_it(table):
     assert saros["status"].to_list() == ["Expected", "Confirmed"]
     assert saros["valid_to"][0] == saros["valid_from"][1]
     assert saros["valid_to"][1] is None
+
+
+def test_a_state_ends_when_the_probes_stop_hours_before_the_game(cut_off):
+    """2026-12-02: nothing was seen after 17:30:06Z, so no state is current at any puck drop."""
+    last = pregame._ts("2026-12-02T17:30:06Z")
+    assert cut_off["espn_event_id"].n_unique() == 3
+    assert cut_off["valid_to"].null_count() == 0
+    assert cut_off["valid_to"].max() == last + pregame.MAX_PROBE_GAP
+    goalies = cut_off.filter(pl.col("kind") == "probable_goalie")
+    assert _as_of(goalies, last).height == _as_of(goalies, last + timedelta(minutes=89)).height == 6
+    for start in cut_off["start_time_utc"].unique():
+        assert _as_of(cut_off, start).height == 0
+
+
+def test_a_state_restarts_after_an_outage_inside_the_day(doc):
+    """The real day without its probes from 00:40Z to 01:55Z, a 105-minute hole: read inside it, nothing is known."""
+    before, after = pregame._ts("2026-11-26T00:25:49Z"), pregame._ts("2026-11-26T02:11:06Z")
+    holed = doc | {
+        "probed": [s for s in doc["probed"] if not before < pregame._ts(s) < after],
+        "captures": [c for c in doc["captures"] if pregame._ts(c["captured_at"]) <= before],
+    }
+    rows = pl.DataFrame(pregame.intervals(holed), infer_schema_length=None)
+    end = before + pregame.MAX_PROBE_GAP
+    key = ["espn_event_id", "espn_team_id", "kind", "espn_athlete_id", "status"]
+    assert _as_of(rows, end - timedelta(seconds=1)).height > 0
+    assert _as_of(rows, end).height == _as_of(rows, after - timedelta(seconds=1)).height == 0
+    # the probe that ended the hole kept no capture: the same state as before it, known again
+    assert _as_of(rows, after).select(key).sort(key).equals(_as_of(rows, before).select(key).sort(key))
+    assert _as_of(rows, after)["valid_from"].unique().to_list() == [after]
+
+
+def test_an_outage_that_ends_on_a_changed_capture_drops_the_states_it_changed():
+    """The real 2026-12-02 with nothing between 11:00:08Z and 16:00:05Z, when one injury had left and one had come."""
+    day = json.loads((FIX / "pregame_2026-12-02.json").read_text(encoding="utf-8"))
+    before, after = pregame._ts("2026-12-02T11:00:08Z"), pregame._ts("2026-12-02T16:00:05Z")
+    day["probed"] = [s for s in day["probed"] if not before < pregame._ts(s) < after]
+    day["captures"] = [c for c in day["captures"] if not before < pregame._ts(c["captured_at"]) < after]
+    rows = pl.DataFrame(pregame.intervals(day), infer_schema_length=None)
+    key = ["espn_event_id", "espn_team_id", "kind", "espn_athlete_id", "status"]
+    old, new = (rows.filter(pl.col("valid_from") == at) for at in (before, after))
+    assert old["valid_to"].unique().to_list() == [before + pregame.MAX_PROBE_GAP]
+    gone, came = old.join(new, on=key, how="anti"), new.join(old, on=key, how="anti")
+    assert gone.height == came.height == 1
+    assert _as_of(rows, after).select(key).sort(key).equals(new.select(key).sort(key))
 
 
 def test_no_state_row_is_duplicated(table):
