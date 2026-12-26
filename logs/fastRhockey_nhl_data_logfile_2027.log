@@ -1,7 +1,8 @@
 season 2027: handedness on 23,999/24,000 roster rows (100.0%)
-season 2027: 1056836 rows across 18 datasets -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl
+season 2027: 1057086 rows across 18 datasets -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl
 season 2027: schedule (1344 games) -> /mnt/sdv_repos/fastRhockey-nhl-data/nhl/schedules
 [pregame] 2027: {'days': 9, 'events': 78, 'events_bridged': 78, 'goalie_both_teams_at_lead': 56, 'rows': 936, 'rows_no_game_id': 0, 'rows_no_team_id': 0, 'rows_no_player_id': 50, 'max_probe_gap_min': 31.75}
-2027: 1 assets uploaded
-games index: 0 assets uploaded
+2027: 5 assets uploaded
+HTTP 403: API rate limit exceeded for user ID 25425933. If you reach out to GitHub Support for help, please include the request ID 2AD6:11E5C6:97FBD0:1B97D0B:6B2F753B and timestamp 2026-12-26 08:05:15 UTC. For more on scraping GitHub and how it may affect your rights, please review our Terms of Service (https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) (https://uploads.github.com/repos/sportsdataverse/sportsdataverse-data/releases/306105397/assets?label=&name=nhl_schedule_master.csv)
+::error::NHL games index not published (CalledProcessError: Command '['gh', 'release', 'upload', 'nhl_schedules', '/mnt/sdv_repos/fastRhockey-nhl-data/nhl/nhl_schedule_master.csv', '--repo', 'sportsdataverse/sportsdataverse-data', '--clobber']' returned non-zero exit status 1.)
 pushed: NHL Data Updated (Start: 2027 End: 2027) (attempt 1)
