@@ -6,7 +6,8 @@
 #
 # Artifacts are COMMITTED in this repo (models/*.json) — that is the promotion
 # step, and it stays human: this workflow uploads the retrained files + ledger
-# as a run artifact for comparison, it never pushes to main.
+# as a run artifact for comparison, it never pushes a model to main. The `lock`
+# job pushes uv.lock only.
 
 name: NHL xG Model Pipeline
 
@@ -23,7 +24,7 @@ on:
         type: boolean
         default: false
       dry_run:
-        description: 'Smoke test: --quick on two seasons (2015 and 2025) only; nothing is committed either way'
+        description: 'Smoke test: --quick on two seasons (2015 and 2025) only; the lock stays as it is, and no model is committed either way'
         required: false
         type: boolean
         default: false
@@ -39,7 +40,41 @@ permissions:
   contents: read
 
 jobs:
+  # Moves uv.lock to sportsdataverse-py's newest main once, before the stages, so all three train on
+  # the same commit and that commit is on record in the repo. A dry run skips it and uses the lock as it is.
+  lock:
+    name: refresh the sportsdataverse-py lock
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      ref: ${{ steps.head.outputs.ref }}
+    permissions:
+      contents: write
+    # the repo-wide commit lock, shared with daily_nhl_python.yml
+    concurrency:
+      group: ${{ github.repository }}-commit
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            python
+            pyproject.toml
+            uv.lock
+            .sdv-lock-hold
+          sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@v8.1.0
+        with:
+          python-version: '3.12'
+      # Fails open: if the bump, the install or the push breaks, the old pin stays.
+      - uses: sportsdataverse/.github/actions/sdv-lock-refresh@main
+      - id: head
+        run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   stage:
+    needs: lock
+    if: ${{ !cancelled() }}  # also after a skipped or failed lock job: the stages then train on the old pin
     name: ${{ matrix.stage }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -78,6 +113,7 @@ jobs:
         if: steps.sel.outputs.selected == 'true'
         uses: actions/checkout@v5
         with:
+          ref: ${{ needs.lock.outputs.ref || github.sha }}  # the refreshed lock's commit; without one, the triggering commit for all three
           persist-credentials: false
           sparse-checkout: |
             python
