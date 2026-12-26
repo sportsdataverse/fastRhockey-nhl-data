@@ -113,7 +113,7 @@ jobs:
         if: steps.sel.outputs.selected == 'true'
         uses: actions/checkout@v5
         with:
-          ref: ${{ needs.lock.outputs.ref || github.ref }}  # the refreshed lock's commit, not the triggering one
+          ref: ${{ needs.lock.outputs.ref || github.sha }}  # the refreshed lock's commit; without one, the triggering commit for all three
           persist-credentials: false
           sparse-checkout: |
             python
