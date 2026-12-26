@@ -16,9 +16,9 @@ Families (``--only``):
   unit-) season, from the season's ``load_nhl_pbp_full`` + ``load_nhl_shifts`` frames. The shots are
   scored once and the stints built once, then shared, and one 5v5 RAPM feeds the ratings, the lines
   and WAR. A season's regular season and playoffs count together. ``--xg-model`` names the shot
-  model: ``v1`` (the default, the ``nhl_xg_models`` release's boosters, today's ``xg``) or ``v2``
-  (``nhl_shot_quality``, read from this repo's committed ``models/`` unless ``--model-dir`` says
-  otherwise).
+  model: ``v2`` (the default, ``nhl_shot_quality``, read from this repo's committed ``models/`` unless
+  ``--model-dir`` says otherwise) or ``v1`` (the ``nhl_xg_models`` release's first boosters, the
+  play-by-play files' ``xg``).
 * ``pregame`` -- the as-of tables. For every game date ``d`` of the season:
   ``nhl_team_ratings(season, as_of_date=d)`` (games strictly before ``d``) is that date's rating
   snapshot; ``nhl_predict_games`` prices the games on ``d`` from that snapshot alone;
@@ -217,7 +217,7 @@ def shot_model_files(xg_model: str, model_dir: Path | None = None) -> tuple[Path
 
 
 def build_impact(
-    season: int, inputs: SeasonInputs, tags: set[str], *, xg_model: str = "v1", model_dir: Path | None = None
+    season: int, inputs: SeasonInputs, tags: set[str], *, xg_model: str = "v2", model_dir: Path | None = None
 ) -> dict[str, pl.DataFrame]:
     """The player- and unit-season impact tables for one season; an impact tag with no builder raises.
 
@@ -496,7 +496,7 @@ def build(
     out: Path,
     *,
     inputs: SeasonInputs | None = None,
-    xg_model: str = "v1",
+    xg_model: str = "v2",
     model_dir: Path | None = None,
     log=print,
 ) -> dict:
@@ -753,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m nhl_data_build.analytics_publish")
     ap.add_argument("--seasons", help="end years: 2024, 2010-2024 or 2022,2024")
     ap.add_argument("--only", default="all", help="all (impact and pregame), impact, pregame, edge, or tags")
-    ap.add_argument("--xg-model", choices=XG_MODELS, default="v1", help="the shot model behind the impact tables")
+    ap.add_argument("--xg-model", choices=XG_MODELS, default="v2", help="the shot model behind the impact tables")
     ap.add_argument("--model-dir", type=Path, help="that model's files (default: v1 the release, v2 models/)")
     ap.add_argument("--out", default=str(REPO_ROOT / "dist" / "analytics"))
     ap.add_argument("--no-build", action="store_true", help="upload what is already in --out")

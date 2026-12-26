@@ -7,6 +7,7 @@ snapshot as of that date and never a later one, and that the manifest lands afte
 
 import datetime as dt
 import importlib
+import inspect
 import json
 import subprocess
 
@@ -361,6 +362,12 @@ def test_the_shot_model_is_named_from_its_own_manifest(monkeypatch):
         ap.shot_model_files("v1", ap.MODEL_DIR)
 
 
+def test_v2_is_the_default_shot_model():
+    defaults = [inspect.signature(f).parameters["xg_model"].default for f in (ap.build, ap.build_impact)]
+    workflow = (ap.REPO_ROOT / ".github" / "workflows" / "nhl_analytics.yml").read_text(encoding="utf-8")
+    assert defaults == ["v2", "v2"] and "default: 'v2'" in workflow and "inputs.xg_model || 'v2'" in workflow
+
+
 def test_every_season_scores_with_the_files_the_label_was_read_from(fake_impact, tmp_path, monkeypatch):
     """The release can change during a long build, so it is asked once and not for each season."""
     files, asked = tmp_path / "models", []
@@ -375,7 +382,7 @@ def test_every_season_scores_with_the_files_the_label_was_read_from(fake_impact,
     inputs.frames["shifts"] = pl.DataFrame({"x": [1]})
     build_impact = ap.build_impact
     monkeypatch.setattr(ap, "build_impact", lambda *a, **k: used.append(k["model_dir"]) or build_impact(*a, **k))
-    ap.build([2023, 2024], {"nhl_goalie_gsax"}, tmp_path, inputs=inputs, log=lambda *_: None)
+    ap.build([2023, 2024], {"nhl_goalie_gsax"}, tmp_path, inputs=inputs, xg_model="v1", log=lambda *_: None)
     assert asked == [None] and used == [files, files]
     built = pl.read_parquet_metadata(ap.asset_path(tmp_path, "nhl_goalie_gsax", 2024, "parquet"))
     assert built["xg_model"] == "v1 A"
