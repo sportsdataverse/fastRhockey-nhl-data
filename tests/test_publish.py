@@ -127,3 +127,62 @@ def test_a_rate_limit_whose_ids_hold_404_is_not_a_missing_release(monkeypatch):
     monkeypatch.setattr(mod.subprocess, "run", run)
     with pytest.raises((RuntimeError, subprocess.CalledProcessError)):
         mod._release_digests("t", "o/r")
+
+
+_LIMIT = "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/repos/r/r/releases/tags/t)"
+
+
+def _quota_gh(monkeypatch, *, reset_in: float, refusals: int, stderr: str = _LIMIT) -> tuple[list[list[str]], list]:
+    """Fake the gh process: the first *refusals* calls fail with *stderr*, on a clock only sleep moves."""
+    clock, calls, slept = [1_000_000.0], [], []
+
+    def run(cmd: list[str], **kw):
+        if cmd[:3] == ["gh", "api", "rate_limit"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{int(1_000_000 + reset_in)}\n", stderr="")
+        calls.append(cmd)
+        if len(calls) <= refusals:
+            raise subprocess.CalledProcessError(1, cmd, stderr=stderr)
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(publish.subprocess, "run", run)
+    monkeypatch.setattr(publish.time, "time", lambda: clock[0])
+    monkeypatch.setattr(publish.time, "sleep", sleep)
+    return calls, slept
+
+
+def test_gh_waits_for_the_quota_reset_and_runs_the_call_again(monkeypatch) -> None:
+    monkeypatch.setenv("GH_RATE_LIMIT_WAIT_MINUTES", "65")
+    calls, slept = _quota_gh(monkeypatch, reset_in=1200, refusals=1)
+    assert publish._gh(["release", "upload", "t", "f"]) == "ok"
+    assert calls == [["gh", "release", "upload", "t", "f"]] * 2
+    assert slept == [1205]
+
+
+@pytest.mark.parametrize(
+    ("minutes", "reset_in", "stderr"),
+    [
+        (None, 1200, _LIMIT),  # off by default: the nightly job fails at once, as before
+        ("10", 1200, _LIMIT),  # the reset is past what the job may wait
+        ("65", 1200, "HTTP 403: Resource not accessible by personal access token"),  # not a quota refusal
+    ],
+)
+def test_gh_fails_at_once_when_waiting_cannot_help(monkeypatch, minutes, reset_in, stderr) -> None:
+    monkeypatch.delenv("GH_RATE_LIMIT_WAIT_MINUTES", raising=False)
+    if minutes:
+        monkeypatch.setenv("GH_RATE_LIMIT_WAIT_MINUTES", minutes)
+    calls, slept = _quota_gh(monkeypatch, reset_in=reset_in, refusals=9, stderr=stderr)
+    with pytest.raises(subprocess.CalledProcessError):
+        publish._gh(["release", "upload", "t", "f"])
+    assert (len(calls), slept) == (1, [])
+
+
+def test_gh_stops_waiting_at_its_limit(monkeypatch) -> None:
+    monkeypatch.setenv("GH_RATE_LIMIT_WAIT_MINUTES", "65")
+    calls, slept = _quota_gh(monkeypatch, reset_in=1200, refusals=10_000)
+    with pytest.raises(subprocess.CalledProcessError):
+        publish._gh(["release", "upload", "t", "f"])
+    assert sum(slept) <= 65 * 60

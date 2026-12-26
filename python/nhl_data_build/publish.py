@@ -9,9 +9,11 @@ the release must already exist on ``sportsdataverse-data`` (created once, like t
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import polars as pl
@@ -67,19 +69,44 @@ PKG_FUNCTION: dict[str, str] = {
 }
 
 
+def _rate_limit_wait(deadline: float) -> float | None:
+    """Seconds until the token's hourly quota resets; ``None`` when that is past *deadline* or unknown.
+
+    ``GET /rate_limit`` does not count against the quota, and answers while it is used up.
+    """
+    probe = subprocess.run(
+        ["gh", "api", "rate_limit", "--jq", ".resources.core.reset"], capture_output=True, text=True, timeout=60
+    )
+    if probe.returncode or not probe.stdout.strip().isdigit():
+        return None
+    wait = max(int(probe.stdout) - time.time(), 0) + 5
+    return wait if time.time() + wait <= deadline else None
+
+
 def _gh(args: list[str]) -> str:
-    """Single ``gh`` chokepoint -- tests monkeypatch this to stay offline. Returns stdout."""
-    try:
-        return subprocess.run(
-            ["gh", *args],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=600,  # fail fast instead of hanging the daily workflow on a stuck upload/auth prompt
-        ).stdout
-    except subprocess.CalledProcessError as exc:
-        sys.stderr.write(exc.stderr or "")
-        raise
+    """Single ``gh`` chokepoint -- tests monkeypatch this to stay offline. Returns stdout.
+
+    With ``GH_RATE_LIMIT_WAIT_MINUTES`` set, a call refused because the shared hourly quota is used up
+    waits for the reset and runs again, for at most that long. Unset, it fails at once.
+    """
+    deadline = time.time() + 60 * float(os.environ.get("GH_RATE_LIMIT_WAIT_MINUTES") or 0)
+    while True:
+        try:
+            return subprocess.run(
+                ["gh", *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=600,  # fail fast instead of hanging the daily workflow on a stuck upload/auth prompt
+            ).stdout
+        except subprocess.CalledProcessError as exc:
+            sys.stderr.write(exc.stderr or "")
+            if "API rate limit exceeded" not in (exc.stderr or "") or time.time() >= deadline:
+                raise
+            if (wait := _rate_limit_wait(deadline)) is None:
+                raise
+            print(f"GitHub request quota used up; waiting {wait / 60:.0f} min for the reset", flush=True)
+            time.sleep(wait)
 
 
 def _release_digests(tag: str, repo: str) -> dict[str, str] | None:

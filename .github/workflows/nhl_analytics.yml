@@ -103,6 +103,7 @@ jobs:
           SEASONS: ${{ inputs.seasons }}
           ONLY: ${{ inputs.only }}
           GH_TOKEN: ${{ secrets.SDV_GH_TOKEN }}
+          GH_RATE_LIMIT_WAIT_MINUTES: '65'  # the token's 5,000/h quota is shared; finish instead of stopping half way
         run: |
           cd python
           uv run --no-sync python -m nhl_data_build.analytics_publish --seasons "${SEASONS}" --only "${ONLY}" \
