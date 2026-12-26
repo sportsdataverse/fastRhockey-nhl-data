@@ -28,11 +28,11 @@ on:
         required: false
         default: 'all'
       xg_model:
-        description: 'Shot model behind the impact tables: v1 (today) or v2 (models/xg_v2_*)'
+        description: 'Shot model behind the impact tables: v2 (models/xg_v2_*) or v1 (the first model)'
         required: false
         type: choice
-        options: ['v1', 'v2']
-        default: 'v1'
+        options: ['v2', 'v1']
+        default: 'v2'
       upload:
         description: 'Upload the changed assets (unticked = build + list what would upload)'
         required: false
@@ -79,7 +79,7 @@ jobs:
         env:
           SEASONS: ${{ inputs.seasons || '2027' }}
           ONLY: ${{ inputs.only || 'all' }}
-          XG_MODEL: ${{ inputs.xg_model || 'v1' }}
+          XG_MODEL: ${{ inputs.xg_model || 'v2' }}
           PYTHONUNBUFFERED: '1'
         run: |
           cd python
