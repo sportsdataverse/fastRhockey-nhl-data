@@ -20,6 +20,11 @@ on:
         type: choice
         options: ['xg_v2', 'xg', 'constants']
         default: 'xg_v2'
+      sdv_py:
+        description: 'constants only: full commit on sportsdataverse-py main to take them from (empty = the one in uv.lock)'
+        required: false
+        type: string
+        default: ''
       upload:
         description: 'Upload to the release (unticked = build and print the manifest)'
         required: false
@@ -63,6 +68,25 @@ jobs:
 
       - name: Install
         run: uv sync --frozen
+
+      # The lock also decides what the daily tables are built with, so new constants do not wait for it to move.
+      - name: Take the constants from a named sportsdataverse-py commit
+        if: ${{ inputs.sdv_py != '' }}
+        env:
+          ONLY: ${{ inputs.only }}
+          SDV_PY: ${{ inputs.sdv_py }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$ONLY" != constants ] || ! [[ "$SDV_PY" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sdv_py takes a full 40-character commit, and only with the constants set"
+            exit 1
+          fi
+          status=$(gh api "repos/sportsdataverse/sportsdataverse-py/compare/main...${SDV_PY}" --jq .status)
+          if [ "$status" != behind ] && [ "$status" != identical ]; then
+            echo "::error::${SDV_PY} is not on sportsdataverse-py main (${status})"
+            exit 1
+          fi
+          uv pip install "sportsdataverse @ git+https://github.com/sportsdataverse/sportsdataverse-py@${SDV_PY}"
 
       - name: Build
         env:
