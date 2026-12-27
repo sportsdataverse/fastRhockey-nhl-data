@@ -388,6 +388,20 @@ def test_every_season_scores_with_the_files_the_label_was_read_from(fake_impact,
     assert built["xg_model"] == "v1 A"
 
 
+def test_an_upload_of_an_earlier_build_needs_the_package_it_was_built_with(tmp_path, monkeypatch):
+    tag, uploaded = "nhl_team_ratings", []
+    monkeypatch.setattr(ap, "upload_tag", lambda out, tag, *a, **k: uploaded.append(tag))
+    argv = ["--seasons", "2024", "--only", tag, "--out", str(tmp_path), "--no-build", "--upload"]
+    manifest = tmp_path / tag / ap.manifest_name(tag)
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps({"source": "sportsdataverse/sportsdataverse-py@other"}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="built with sportsdataverse/sportsdataverse-py@other"):
+        ap.main(argv)
+    assert uploaded == []
+    manifest.write_text(json.dumps({"source": ap._sdv_py_source()}), encoding="utf-8")
+    assert ap.main(argv) == 0 and uploaded == [tag]
+
+
 def _manifest(tmp_path, tag):
     return (tmp_path / tag / f"{tag}_manifest.json").read_text(encoding="utf-8")
 

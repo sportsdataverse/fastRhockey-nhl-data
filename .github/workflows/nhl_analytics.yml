@@ -12,6 +12,10 @@
 # tables take their shots from one model, `xg_model`; an upload that would leave a release with two
 # models is refused.
 #
+# To publish exactly the files a trial build made, dispatch again with `upload` ticked and the trial's
+# run id in `from_run`: nothing is built, the kept files are uploaded. The upload refuses files built
+# with another sportsdataverse-py than the lock of the ref it runs from.
+#
 # Credential scoping: SDV_GH_TOKEN, the cross-repo publish PAT, is set only on the upload step.
 
 name: NHL Analytics Releases
@@ -38,17 +42,23 @@ on:
         required: false
         type: boolean
         default: false
+      from_run:
+        description: 'Run id of an earlier build to upload as it is, same seasons and only (empty = build now)'
+        required: false
+        default: ''
   # In-season daily refresh of the current season. Enable only after the owner approves the first
   # publish: 11:00 UTC is after daily_nhl_python's compile has republished the season's pbp.
   # schedule:
   #   - cron: '0 11 * 10-12,1-6 *'
 
 concurrency:
-  group: nhl-analytics
+  # uploads wait for each other; a build without upload touches no release and gets its own group
+  group: ${{ inputs.upload && 'nhl-analytics' || format('nhl-analytics-build-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: read  # from_run reads another run and its artifact
 
 jobs:
   analytics:
@@ -75,7 +85,27 @@ jobs:
       - name: Install
         run: uv sync --frozen
 
+      - name: Check the earlier build
+        if: ${{ inputs.from_run }}
+        env:
+          FROM_RUN: ${{ inputs.from_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "${FROM_RUN}" =~ ^[0-9]+$ ]] || { echo "from_run is not a run id"; exit 1; }
+          got="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${FROM_RUN}" --jq '.path + " " + .conclusion')"
+          [[ "${got}" == ".github/workflows/nhl_analytics.yml success" ]] || { echo "not a finished build: ${got}"; exit 1; }
+
+      - name: Fetch the earlier build
+        if: ${{ inputs.from_run }}
+        uses: actions/download-artifact@v8
+        with:
+          name: nhl-analytics-${{ inputs.from_run }}
+          path: dist/analytics
+          run-id: ${{ inputs.from_run }}
+          github-token: ${{ github.token }}
+
       - name: Build
+        if: ${{ !inputs.from_run }}
         env:
           SEASONS: ${{ inputs.seasons || '2027' }}
           ONLY: ${{ inputs.only || 'all' }}

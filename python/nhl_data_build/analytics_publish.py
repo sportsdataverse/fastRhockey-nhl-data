@@ -673,6 +673,20 @@ def write_manifest(
     return path
 
 
+def check_same_package(out: Path, tags: set[str]) -> None:
+    """Refuse a ``--no-build`` upload of files built with another sportsdataverse-py than the installed one.
+
+    The manifest names the installed commit as the files' source, so it would be wrong for them. A
+    build without a manifest (one made with ``--upload``) says nothing and passes.
+    """
+    here = _sdv_py_source()
+    for tag in sorted(tags):
+        path = out / tag / manifest_name(tag)
+        built = json.loads(path.read_text(encoding="utf-8")).get("source") if path.exists() else here
+        if built != here:
+            raise RuntimeError(f"{tag}: built with {built}, the upload runs with {here}; use the same uv.lock")
+
+
 def upload_tag(
     out: Path, tag: str, seasons: list[int], *, repo: str = publish._REPO, dry_run: bool = False
 ) -> list[str]:
@@ -777,6 +791,8 @@ def main(argv: list[str] | None = None) -> int:
                 if built := [s for s, rows in by_season.items() if isinstance(rows, int) and rows > 0]:
                     write_manifest(out, tag, built, {}, source=_sdv_py_source(), producer=_producer_source())
     if args.upload:
+        if args.no_build:
+            check_same_package(out, tags)
         for tag in sorted(tags):
             upload_tag(out, tag, seasons, repo=args.repo, dry_run=args.dry_run)
     return 0
