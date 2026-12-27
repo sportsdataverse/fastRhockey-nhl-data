@@ -29,8 +29,8 @@ written from the installed sportsdataverse-py, the source of truth:
 Each constants file is ``{"module": ..., "constants": {league: fields}}`` for
 every league the module carries (nhl, pwhl). They are kept out of
 ``xg_model_meta.json``: fastRhockey's xG reader requires that manifest to name
-exactly the four xG files. Bump the ``sportsdataverse`` pin in ``uv.lock``
-before publishing new constants.
+exactly the four xG files. To publish newer constants than ``uv.lock`` holds, name
+the sportsdataverse-py commit in the ``sdv_py`` input of ``nhl_model_release.yml``.
 
 The second-generation shot model (``xg_v2_*.json``) has its own manifest too, ``xg_v2_meta.json``, and goes
 up only when named: ``--only xg_v2``. The first-generation files stay what every consumer reads by default.
