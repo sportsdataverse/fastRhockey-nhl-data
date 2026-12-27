@@ -22,6 +22,7 @@ from sportsdataverse._rds import write_rds
 from nhl_data_build.build import build_season, pbp_lite, season_rosters
 from nhl_data_build.config import DATASETS, TYPES
 from nhl_data_build.flatten import prepare_for_parquet
+from nhl_data_build.pbp_schema import conform_pbp
 
 # R writes these with a plain ``saveRDS(df)`` (R/nhl_data_creation.R:320) — no
 # custom S3 stamp — so mirror a plain data.frame rather than a ``*_data`` class.
@@ -178,6 +179,10 @@ def main(argv: list[str] | None = None) -> int:
             from nhl_data_build.in_game_wp import add_in_game_wp
 
             season["pbp"] = add_in_game_wp(season["pbp"])
+        # One schema for every season of nhl_pbp_full and nhl_pbp_lite; a difference stops the build here,
+        # before any file is written.
+        if "pbp" in season:
+            season["pbp"] = conform_pbp(season["pbp"], in_game_wp=in_game_wp_enabled())
         written = write_datasets(season, args.out_dir, year)
         print(f"season {year}: {sum(written.values())} rows across {len(written)} datasets -> {args.out_dir}")
         # --families narrows `season` to a subset of dataset keys; the
