@@ -243,6 +243,11 @@ keep the `Start:`/`End:` integers in the subject.
   per-season asset is overwritten on re-compile, but the release tag
   itself stays put. Renaming a release tag is a breaking change to all
   downstream `load_nhl_*()` consumers.
+- Every season of `nhl_pbp_full` and `nhl_pbp_lite` has the columns, order and types of `PBP_SCHEMA`
+  (`python/nhl_data_build/pbp_schema.py`). A season whose plays differ stops the build before anything is
+  written, so a new field in nhl-raw's plays needs a line there first, and a rebuild of every season to carry it. Only
+  `pptReplayUrl` may be absent (the feed has it from 2022-23). The retired R fallback doesn't check this and writes
+  32-bit ids: don't publish plays with it.
 - The xG retraining flow (`build_xg_model.R` + `hockeyR/`) writes JSON
   models into `models/` that `fastRhockey::.onLoad()` downloads on
   package load. Don't bump the model schema without coordinating with
