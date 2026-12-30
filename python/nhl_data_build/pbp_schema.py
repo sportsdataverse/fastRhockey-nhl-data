@@ -125,8 +125,8 @@ PBP_SCHEMA: dict[str, type[pl.DataType]] = {
 OPTIONAL = frozenset({"pptReplayUrl"})
 
 #: The league's own play id (``eventId``), a play's key within its game; ``event_id`` counts rows. Written after
-#: ``event_id`` only when the stored games carry it, which none does yet: fastRhockey-nhl-raw leaves it off until every
-#: season is rebuilt. Until then the released files have no such column.
+#: ``event_id`` when the season's stored games carry it, which none does yet: fastRhockey-nhl-raw leaves it off until every
+#: season is rebuilt. This sees one season at a time, so rebuild and release them together.
 SOURCE_ID = "source_event_id"
 
 #: Appended by ``in_game_wp.add_in_game_wp``, which ``NHL_PBP_IN_GAME_WP=0`` switches off.
@@ -173,6 +173,6 @@ def conform_pbp(pbp: pl.DataFrame, *, in_game_wp: bool = True) -> pl.DataFrame:
         raise PbpSchemaError(
             "the plays differ from the schema of the other published seasons: "
             + "; ".join(problems)
-            + ". Fix the parser, or change PBP_SCHEMA and rebuild every season."
+            + ". Fix the parser (or rebuild the games that lack the play id), or change PBP_SCHEMA and rebuild every season."
         )
     return pbp.select(pl.col(c).cast(t) if c in have else pl.lit(None, dtype=t).alias(c) for c, t in want.items())
