@@ -3,18 +3,21 @@
 ``fixtures/final_{game_id}_plays.json.gz`` are the plays and game info of two real games, taken 2026-12-27 from
 fastRhockey-nhl-raw's ``nhl/json/final``: the first game of 2009-10, where whole columns are empty and the feed had
 no ``pptReplayUrl``, and one of 2026-27 that went to a shootout.
+``fixtures/source_event_ids_2026020611.json`` is that second game's ``sortOrder: eventId`` of every play, from
+``nhl/json/raw`` of the same repository on 2026-12-30.
 """
 
 from __future__ import annotations
 
 import gzip
+import json
 from pathlib import Path
 
 import polars as pl
 import pytest
 from nhl_data_build import season as season_module
 from nhl_data_build.in_game_wp import WP_COLUMNS
-from nhl_data_build.pbp_schema import IN_GAME_WP, OPTIONAL, PBP_SCHEMA, PbpSchemaError, conform_pbp
+from nhl_data_build.pbp_schema import IN_GAME_WP, OPTIONAL, PBP_SCHEMA, SOURCE_ID, PbpSchemaError, conform_pbp
 from nhl_data_build.season import build_season_from_dir, main
 
 FIX = Path(__file__).parent / "fixtures"
@@ -91,3 +94,37 @@ def test_win_probability_columns_may_only_be_left_out_on_purpose(finals: Path, t
 
 def test_exempt_columns_are_real() -> None:
     assert IN_GAME_WP == set(WP_COLUMNS) and OPTIONAL < set(PBP_SCHEMA)
+
+
+@pytest.fixture
+def with_ids(finals: Path) -> pl.DataFrame:
+    """The 2026-27 game as fastRhockey-nhl-raw builds it with ``include_source_event_id=True``."""
+    pbp = build_season_from_dir(finals, season_end_year=2027)["pbp"]
+    ids = {int(k): v for k, v in json.loads((FIX / "source_event_ids_2026020611.json").read_text()).items()}
+    return pbp.with_columns(pl.col("sort_order").replace_strict(ids, default=None, return_dtype=pl.Int64).alias(SOURCE_ID))
+
+
+def test_the_leagues_play_id_is_kept_beside_the_row_number(finals: Path, tmp_path: Path, monkeypatch, with_ids) -> None:
+    before = conform_pbp(with_ids.drop(SOURCE_ID), in_game_wp=False)
+    after = conform_pbp(with_ids, in_game_wp=False)
+    assert SOURCE_ID not in before.columns  # today's games, so today's files, have no such column
+    assert after.columns.index(SOURCE_ID) == after.columns.index("event_id") + 1
+    assert after.schema[SOURCE_ID] == pl.Int64 and after.drop(SOURCE_ID).equals(before)
+    monkeypatch.setattr(season_module, "build_season_from_dir", lambda *a, **k: {"pbp": with_ids})
+    monkeypatch.setenv("NHL_PBP_IN_GAME_WP", "0")
+    _build(finals, tmp_path, 2027)
+    full, lite = (pl.read_parquet(tmp_path / f.format(2027)) for f in (FULL, LITE))
+    assert full.filter(pl.col("event_type") == "CHANGE")[SOURCE_ID].null_count() == full.height - lite.height > 0
+    assert lite[SOURCE_ID].null_count() == 0 and lite[SOURCE_ID].is_unique().all()
+
+
+def test_a_season_has_the_leagues_play_id_on_every_play_or_none(with_ids) -> None:
+    other = with_ids.with_columns(game_id=pl.lit(2026020612, dtype=pl.Int64))
+    assert conform_pbp(pl.concat([with_ids, other]), in_game_wp=False).height == 2 * with_ids.height
+    half = pl.concat([with_ids, other.with_columns(pl.lit(None, dtype=pl.Int64).alias(SOURCE_ID))])
+    with pytest.raises(PbpSchemaError, match="source_event_id is empty in 1 games, first 2026020612"):
+        conform_pbp(half, in_game_wp=False)
+    with pytest.raises(PbpSchemaError, match="source_event_id repeats in 1 games, first 2026020611"):
+        conform_pbp(with_ids.with_columns(pl.col(SOURCE_ID).replace(8, 9)), in_game_wp=False)
+    with pytest.raises(PbpSchemaError, match="source_event_id is String, not Int64"):
+        conform_pbp(with_ids.with_columns(pl.col(SOURCE_ID).cast(pl.String)), in_game_wp=False)

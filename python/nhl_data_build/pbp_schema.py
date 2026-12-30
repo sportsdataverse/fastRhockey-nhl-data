@@ -124,12 +124,26 @@ PBP_SCHEMA: dict[str, type[pl.DataType]] = {
 #: Columns a season may lack, because the league's feed only has them from some season on. They are added empty.
 OPTIONAL = frozenset({"pptReplayUrl"})
 
+#: The league's own play id (``eventId``), a play's key within its game; ``event_id`` counts rows. Written after
+#: ``event_id`` when the season's stored games carry it, which none does yet: fastRhockey-nhl-raw leaves it off until every
+#: season is rebuilt. This sees one season at a time, so rebuild and release them together.
+SOURCE_ID = "source_event_id"
+
 #: Appended by ``in_game_wp.add_in_game_wp``, which ``NHL_PBP_IN_GAME_WP=0`` switches off.
 IN_GAME_WP = frozenset({"home_win_prob", "away_win_prob"})
 
 
 class PbpSchemaError(ValueError):
     """A season's plays don't have the columns and types of every other published season."""
+
+
+def _source_id_problems(pbp: pl.DataFrame) -> list[str]:
+    """A season has the league's play id on every play of every game, or on none."""
+    plays = pbp.filter(pl.col("event_type").ne_missing("CHANGE"))  # the shift changes we insert have no id
+    lacking = plays.filter(pl.col(SOURCE_ID).is_null())["game_id"].unique().sort()
+    twice = plays.drop_nulls(SOURCE_ID).filter(pl.struct("game_id", SOURCE_ID).is_duplicated())["game_id"].unique()
+    out = [f"{SOURCE_ID} is empty in {len(lacking)} games, first {lacking[0]}"] if len(lacking) else []
+    return out + ([f"{SOURCE_ID} repeats in {len(twice)} games, first {twice.min()}"] if len(twice) else [])
 
 
 def conform_pbp(pbp: pl.DataFrame, *, in_game_wp: bool = True) -> pl.DataFrame:
@@ -140,17 +154,25 @@ def conform_pbp(pbp: pl.DataFrame, *, in_game_wp: bool = True) -> pl.DataFrame:
         in_game_wp: ``False`` when the win probability columns were left out on purpose; they then stay out.
 
     Raises:
-        PbpSchemaError: A column is missing, isn't in the schema, or holds another type. Values are never cast.
+        PbpSchemaError: A column is missing, isn't in the schema, or holds another type, or only some plays have
+            the league's play id. Values are never cast.
     """
-    want = {c: t for c, t in PBP_SCHEMA.items() if in_game_wp or c not in IN_GAME_WP}
     have = pbp.schema
+    want: dict[str, type[pl.DataType]] = {}
+    for c, t in PBP_SCHEMA.items():
+        if in_game_wp or c not in IN_GAME_WP:
+            want[c] = t
+        if c == "event_id" and SOURCE_ID in have:
+            want[SOURCE_ID] = pl.Int64
     problems = [f"missing: {c}" for c in want if c not in have and c not in OPTIONAL]
     problems += [f"not in the schema: {c} ({t})" for c, t in have.items() if c not in want]
     problems += [f"{c} is {have[c]}, not {t()}" for c, t in want.items() if c in have and have[c] not in (t, pl.Null)]
+    if SOURCE_ID in have and not problems:
+        problems = _source_id_problems(pbp)
     if problems:
         raise PbpSchemaError(
             "the plays differ from the schema of the other published seasons: "
             + "; ".join(problems)
-            + ". Fix the parser, or change PBP_SCHEMA and rebuild every season."
+            + ". Fix the parser (or rebuild the games that lack the play id), or change PBP_SCHEMA and rebuild every season."
         )
     return pbp.select(pl.col(c).cast(t) if c in have else pl.lit(None, dtype=t).alias(c) for c, t in want.items())
