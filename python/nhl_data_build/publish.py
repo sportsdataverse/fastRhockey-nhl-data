@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -83,12 +84,60 @@ def _rate_limit_wait(deadline: float) -> float | None:
     return wait if time.time() + wait <= deadline else None
 
 
+#: Waits (seconds) before each repeat of a ``gh release upload`` that GitHub answered with a 5xx.
+_UPLOAD_RETRY_WAITS = (5, 20)
+
+
+def _after_failed_upload(tag: str, repo: str, path: Path) -> str:
+    """What a failed upload of *path* left on *tag*: ``landed``, ``cleared`` or nothing (``""``).
+
+    GitHub can answer a 5xx for a file it did take; the asset's digest then is this file's. An upload
+    dropped midway leaves an asset in state ``starter``, which is deleted here: it downloads as a 404,
+    the release object (and so ``--clobber``) does not list it, and every later upload of that name
+    fails. Only the assets listing shows it. Each release has one publisher at a time (the workflows'
+    concurrency groups), so the unfinished asset is this upload's.
+    """
+
+    def api(*args: str) -> str:
+        return subprocess.run(
+            ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120
+        ).stdout
+
+    unfinished = []
+    try:
+        rid = api(f"repos/{repo}/releases/tags/{tag}", "--jq", ".id").strip()
+        listing = api(
+            "--paginate",
+            f"repos/{repo}/releases/{rid}/assets?per_page=100",
+            "--jq",
+            r'.[] | "\(.id)\t\(.state)\t\(.digest)\t\(.name)"',
+        )
+        for asset_id, state, digest, name in (ln.split("\t") for ln in listing.splitlines()):
+            if name != path.name:
+                continue
+            if state != "uploaded":
+                unfinished.append(asset_id)
+            elif digest.removeprefix("sha256:") == _sha256(path).removeprefix("sha256:"):
+                return "landed"
+        for asset_id in unfinished:
+            api("-X", "DELETE", f"repos/{repo}/releases/assets/{asset_id}")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        print(f"WARNING: could not check {path.name}: {exc.stderr or exc}", file=sys.stderr)
+        return ""
+    return "cleared" if unfinished else ""
+
+
 def _gh(args: list[str]) -> str:
     """Single ``gh`` chokepoint -- tests monkeypatch this to stay offline. Returns stdout.
 
     With ``GH_RATE_LIMIT_WAIT_MINUTES`` set, a call refused because the shared hourly quota is used up
     waits for the reset and runs again, for at most that long. Unset, it fails at once.
+
+    A failed ``release upload`` runs up to three times: ``--clobber`` deletes the old asset first, so a
+    failure in between leaves the file missing for users. It is repeated after a 5xx, or once a
+    half-uploaded copy is cleared; any other error is final.
     """
+    waits = list(_UPLOAD_RETRY_WAITS) if args[:2] == ["release", "upload"] else []
     deadline = time.time() + 60 * float(os.environ.get("GH_RATE_LIMIT_WAIT_MINUTES") or 0)
     while True:
         try:
@@ -101,6 +150,15 @@ def _gh(args: list[str]) -> str:
             ).stdout
         except subprocess.CalledProcessError as exc:
             sys.stderr.write(exc.stderr or "")
+            code = re.search(r"HTTP (5\d\d|422)", exc.stderr or "")  # 422: the name is taken
+            if waits and code:
+                left = _after_failed_upload(args[2], args[args.index("--repo") + 1], Path(args[3]))
+                if left == "landed":
+                    return ""
+                if code[1] == "422" and left != "cleared":
+                    raise
+                time.sleep(waits.pop(0))
+                continue
             if "API rate limit exceeded" not in (exc.stderr or "") or time.time() >= deadline:
                 raise
             if (wait := _rate_limit_wait(deadline)) is None:
