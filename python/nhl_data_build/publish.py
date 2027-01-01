@@ -88,12 +88,14 @@ def _rate_limit_wait(deadline: float) -> float | None:
 _UPLOAD_RETRY_WAITS = (5, 20)
 
 
-def _clear_unfinished(tag: str, repo: str, name: str) -> bool:
-    """Delete the half-uploaded asset *name* of *tag*, if any; True when one was deleted.
+def _after_failed_upload(tag: str, repo: str, path: Path) -> str:
+    """What a failed upload of *path* left on *tag*: ``landed``, ``cleared`` or nothing (``""``).
 
-    An upload GitHub drops midway leaves an asset in state ``starter``: it downloads as a 404, the
-    release object (and so ``--clobber``) does not list it, and every later upload of that name
-    fails. Only the assets listing shows it. Same as the hoopR and wehoop publishers.
+    GitHub can answer a 5xx for a file it did take; the asset's digest then is this file's. An upload
+    dropped midway leaves an asset in state ``starter``, which is deleted here: it downloads as a 404,
+    the release object (and so ``--clobber``) does not list it, and every later upload of that name
+    fails. Only the assets listing shows it. Each release has one publisher at a time (the workflows'
+    concurrency groups), so the unfinished asset is this upload's.
     """
 
     def api(*args: str) -> str:
@@ -101,21 +103,28 @@ def _clear_unfinished(tag: str, repo: str, name: str) -> bool:
             ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120
         ).stdout
 
+    unfinished = []
     try:
         rid = api(f"repos/{repo}/releases/tags/{tag}", "--jq", ".id").strip()
         listing = api(
             "--paginate",
             f"repos/{repo}/releases/{rid}/assets?per_page=100",
             "--jq",
-            r'.[] | select(.state != "uploaded") | "\(.id)\t\(.name)"',
+            r'.[] | "\(.id)\t\(.state)\t\(.digest)\t\(.name)"',
         )
-        ids = [ln.split("\t")[0] for ln in listing.splitlines() if ln.split("\t")[1:] == [name]]
-        for asset_id in ids:
+        for asset_id, state, digest, name in (ln.split("\t") for ln in listing.splitlines()):
+            if name != path.name:
+                continue
+            if state != "uploaded":
+                unfinished.append(asset_id)
+            elif digest.removeprefix("sha256:") == _sha256(path).removeprefix("sha256:"):
+                return "landed"
+        for asset_id in unfinished:
             api("-X", "DELETE", f"repos/{repo}/releases/assets/{asset_id}")
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        print(f"WARNING: could not clear {name}: {exc.stderr or exc}", file=sys.stderr)
-        return False
-    return bool(ids)
+        print(f"WARNING: could not check {path.name}: {exc.stderr or exc}", file=sys.stderr)
+        return ""
+    return "cleared" if unfinished else ""
 
 
 def _gh(args: list[str]) -> str:
@@ -143,12 +152,12 @@ def _gh(args: list[str]) -> str:
             sys.stderr.write(exc.stderr or "")
             code = re.search(r"HTTP (5\d\d|422)", exc.stderr or "")  # 422: the name is taken
             if waits and code:
-                wait = waits.pop(0)
-                if _clear_unfinished(args[2], args[args.index("--repo") + 1], Path(args[3]).name):
-                    continue
-                if code[1] == "422":
+                left = _after_failed_upload(args[2], args[args.index("--repo") + 1], Path(args[3]))
+                if left == "landed":
+                    return ""
+                if code[1] == "422" and left != "cleared":
                     raise
-                time.sleep(wait)
+                time.sleep(waits.pop(0))
                 continue
             if "API rate limit exceeded" not in (exc.stderr or "") or time.time() >= deadline:
                 raise

@@ -192,10 +192,13 @@ _UPLOAD = ["release", "upload", "t", "d/f.csv", "--repo", "o/r", "--clobber"]
 
 
 class _GitHub:
-    """Answers ``gh`` from a list of upload errors (None = it landed) and the unfinished assets."""
+    """Answers ``gh`` from a list of upload errors (None = it landed) and the release's assets.
 
-    def __init__(self, monkeypatch, errors, stuck=()):
-        self.errors, self.stuck = iter(errors), dict(stuck)
+    ``stuck`` holds the unfinished ones: as on GitHub, an upload of such a name is a 422.
+    """
+
+    def __init__(self, monkeypatch, errors, stuck=(), done=()):
+        self.errors, self.stuck, self.done = iter(errors), dict(stuck), dict(done)
         self.asked, self.slept = [], []
         monkeypatch.setattr(publish.subprocess, "run", self.run)
         monkeypatch.setattr(publish.time, "sleep", self.slept.append)
@@ -204,12 +207,14 @@ class _GitHub:
         out = ""
         if cmd[1] == "release":
             self.asked.append(cmd)
-            if error := next(self.errors):
+            taken = Path(cmd[4]).name in self.stuck.values() and "HTTP 422: Validation Failed"
+            if error := taken or next(self.errors):
                 raise subprocess.CalledProcessError(1, cmd, "", error)
         elif "DELETE" in cmd:
             del self.stuck[cmd[-1].rsplit("/", 1)[1]]
         elif "--paginate" in cmd:
-            out = "".join(f"{i}\t{n}\n" for i, n in self.stuck.items())
+            out = "".join(f"{i}\tstarter\tnull\t{n}\n" for i, n in self.stuck.items())
+            out += "".join(f"9\tuploaded\tsha256:{d}\t{n}\n" for n, d in self.done.items())
         else:
             out = "357060675\n"
         return subprocess.CompletedProcess(cmd, 0, out, "")
@@ -239,8 +244,28 @@ def test_an_upload_that_lands_on_the_second_try_counts(monkeypatch) -> None:
     assert gh.asked == [["gh", *_UPLOAD]] * 2
 
 
-def test_a_half_uploaded_asset_is_cleared_before_the_repeat(monkeypatch) -> None:
-    gh = _GitHub(monkeypatch, ["HTTP 422: Validation Failed", None], stuck={"1": "f.csv", "2": "g.csv"})
+@pytest.mark.parametrize("first", ["HTTP 502", "HTTP 422: Validation Failed"])
+def test_a_half_uploaded_asset_is_cleared_before_the_repeat(monkeypatch, first) -> None:
+    gh = _GitHub(monkeypatch, [None], stuck={"2": "g.csv"})
+    answer, tries = gh.run, []
+
+    def run(cmd, **kwargs):
+        if cmd[1] == "release" and not tries.append(cmd) and len(tries) == 1:
+            gh.stuck["1"] = "f.csv"  # dropped midway
+            raise subprocess.CalledProcessError(1, cmd, "", first)
+        return answer(cmd, **kwargs)
+
+    monkeypatch.setattr(publish.subprocess, "run", run)
     publish._gh(_UPLOAD)
     assert gh.stuck == {"2": "g.csv"}  # another file's asset is not this upload's to delete
-    assert len(gh.asked) == 2 and gh.slept == []
+    assert len(tries) == 2 and gh.slept == [publish._UPLOAD_RETRY_WAITS[0]]
+
+
+@pytest.mark.parametrize(("same", "tries"), [(True, 1), (False, 2)])
+def test_a_file_github_took_despite_the_5xx_is_not_sent_again(monkeypatch, tmp_path, same, tries) -> None:
+    f = tmp_path / "f.csv"
+    f.write_text("a")
+    digest = hashlib.sha256(b"a" if same else b"old").hexdigest()
+    gh = _GitHub(monkeypatch, ["HTTP 502", None], done={"f.csv": digest})
+    publish._gh(["release", "upload", "t", str(f), "--repo", "o/r", "--clobber"])
+    assert len(gh.asked) == tries
