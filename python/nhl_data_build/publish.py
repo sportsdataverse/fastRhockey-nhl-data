@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -83,12 +84,51 @@ def _rate_limit_wait(deadline: float) -> float | None:
     return wait if time.time() + wait <= deadline else None
 
 
+#: Waits (seconds) before each repeat of a ``gh release upload`` that GitHub answered with a 5xx.
+_UPLOAD_RETRY_WAITS = (5, 20)
+
+
+def _clear_unfinished(tag: str, repo: str, name: str) -> bool:
+    """Delete the half-uploaded asset *name* of *tag*, if any; True when one was deleted.
+
+    An upload GitHub drops midway leaves an asset in state ``starter``: it downloads as a 404, the
+    release object (and so ``--clobber``) does not list it, and every later upload of that name
+    fails. Only the assets listing shows it. Same as the hoopR and wehoop publishers.
+    """
+
+    def api(*args: str) -> str:
+        return subprocess.run(
+            ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=120
+        ).stdout
+
+    try:
+        rid = api(f"repos/{repo}/releases/tags/{tag}", "--jq", ".id").strip()
+        listing = api(
+            "--paginate",
+            f"repos/{repo}/releases/{rid}/assets?per_page=100",
+            "--jq",
+            r'.[] | select(.state != "uploaded") | "\(.id)\t\(.name)"',
+        )
+        ids = [ln.split("\t")[0] for ln in listing.splitlines() if ln.split("\t")[1:] == [name]]
+        for asset_id in ids:
+            api("-X", "DELETE", f"repos/{repo}/releases/assets/{asset_id}")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        print(f"WARNING: could not clear {name}: {exc.stderr or exc}", file=sys.stderr)
+        return False
+    return bool(ids)
+
+
 def _gh(args: list[str]) -> str:
     """Single ``gh`` chokepoint -- tests monkeypatch this to stay offline. Returns stdout.
 
     With ``GH_RATE_LIMIT_WAIT_MINUTES`` set, a call refused because the shared hourly quota is used up
     waits for the reset and runs again, for at most that long. Unset, it fails at once.
+
+    A failed ``release upload`` runs up to three times: ``--clobber`` deletes the old asset first, so a
+    failure in between leaves the file missing for users. It is repeated after a 5xx, or once a
+    half-uploaded copy is cleared; any other error is final.
     """
+    waits = list(_UPLOAD_RETRY_WAITS) if args[:2] == ["release", "upload"] else []
     deadline = time.time() + 60 * float(os.environ.get("GH_RATE_LIMIT_WAIT_MINUTES") or 0)
     while True:
         try:
@@ -101,6 +141,15 @@ def _gh(args: list[str]) -> str:
             ).stdout
         except subprocess.CalledProcessError as exc:
             sys.stderr.write(exc.stderr or "")
+            code = re.search(r"HTTP (5\d\d|422)", exc.stderr or "")  # 422: the name is taken
+            if waits and code:
+                wait = waits.pop(0)
+                if _clear_unfinished(args[2], args[args.index("--repo") + 1], Path(args[3]).name):
+                    continue
+                if code[1] == "422":
+                    raise
+                time.sleep(wait)
+                continue
             if "API rate limit exceeded" not in (exc.stderr or "") or time.time() >= deadline:
                 raise
             if (wait := _rate_limit_wait(deadline)) is None:
