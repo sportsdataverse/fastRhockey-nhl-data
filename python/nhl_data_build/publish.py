@@ -67,6 +67,8 @@ PKG_FUNCTION: dict[str, str] = {
     "nhl_three_stars": "fastRhockey::load_nhl_three_stars()",
     # Published from the Python build only (the R twin compiles it but does not upload; no fastRhockey loader yet)
     "nhl_pregame_snapshots": "sportsdataverse.nhl.load_nhl_pregame_snapshots()",
+    # AHL, ECHL, SPHL: nhl_data_build.minor_transactions, run by scripts/minor_transactions.sh
+    "minor_hockey_transactions": "sportsdataverse.hockey.load_minor_hockey_transactions()",
 }
 
 

@@ -67,6 +67,11 @@ uv run python -m nhl_data_build.season -s 2026 -e 2026 \
   --final-dir ../../fastRhockey-nhl-raw/nhl/json/final --out-dir ../nhl
 ```
 
+`scripts/minor_transactions.sh` is separate from the season build: a droplet cron runs it four times a day, all
+year, because the AHL, ECHL and SPHL feeds keep only their latest 50 transactions (`nhl_data_build.minor_transactions`,
+committed under `nhl/minor_transactions/`, tag `minor_hockey_transactions`). Those rows cannot be fetched again:
+never rebuild the files from the feed alone.
+
 Retired R fallback (dispatch-only; same outputs, same season convention):
 
 ```sh

@@ -88,10 +88,19 @@ the EDGE tables are in their releases only.
 | [`nhl_scratches`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_scratches) | Players scratched from each game | 2010 to current | `load_nhl_scratches()` | `load_nhl_scratches()` |
 | [`nhl_game_info`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_game_info) | Venue, attendance and other game details | 2010 to current | `load_nhl_game_info()` | `load_nhl_game_info()` |
 | [`nhl_pregame_snapshots`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_pregame_snapshots) | Probable goalies and injuries before each game | 2027 to current | — | `load_nhl_pregame_snapshots()` |
+| [`minor_hockey_transactions`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/minor_hockey_transactions) | AHL, ECHL and SPHL recalls, loans, reassignments, signings, releases and injured reserve | 2027 to current | — | — |
 | [`nhl_edge_team_season`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_edge_team_season) | NHL EDGE season numbers by team | 2022 to current | — | — |
 | [`nhl_edge_skater_season`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_edge_skater_season) | NHL EDGE season numbers by skater | 2022 to current | — | — |
 | [`nhl_edge_goalie_season`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_edge_goalie_season) | NHL EDGE season numbers by goalie | 2022 to current | — | — |
 | [`nhl_edge_skating_value`](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nhl_edge_skating_value) | A skating rating built from NHL EDGE numbers | 2022 to current | — | — |
+
+### **Minor-league transactions**
+
+`bash scripts/minor_transactions.sh` saves the latest AHL, ECHL and SPHL transactions to
+`nhl/minor_transactions/` and publishes them to `minor_hockey_transactions`. The leagues serve only their
+latest 50 rows, so the history starts on 2026-12-26 and a row nobody saw in time cannot be fetched later; a cron
+on the droplet runs it four times a day, all year. `transaction_type`, the time and `other_team` are
+empty on a row that was only ever seen in the feed's short form; `description` is always there.
 
 ### **Pregame snapshots**
 
